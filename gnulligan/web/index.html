@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gnulligan</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>gnulligan</div>
+  <nav>
+    <a href="#/live" data-view="live">Live</a>
+    <a href="#/overview" data-view="overview">Overview</a>
+    <a href="#/decks" data-view="decks">Decks</a>
+    <a href="#/drafts" data-view="drafts">Drafts</a>
+    <a href="#/games" data-view="games">Games</a>
+  </nav>
+  <div class="status">
+    <span id="today" class="pill"></span>
+    <span id="rank" class="pill"></span>
+    <span id="conn" class="pill"><i class="dot"></i><span>Connecting</span></span>
+  </div>
+</header>
+<main id="view"></main>
+<footer>
+  gnulligan is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by
+  Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+  Card metrics use 17Lands' metric definitions, computed from your own games only.
+</footer>
+<div id="tip" role="tooltip"></div>
+<script src="/app.js"></script>
+</body>
+</html>

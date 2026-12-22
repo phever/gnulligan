@@ -9,9 +9,26 @@ gnulligan is not affiliated with or endorsed by 17Lands.
 
 ## Status
 
-Early: research only, no code yet. [docs/research.md](docs/research.md) has what
-was learned so far: 17Lands' data rules, how Arena's log and card database
-look under Proton, and the design that follows from them.
+Early. The tracker and personal stats work: gnulligan follows Arena's log,
+tracks games and drafts, and serves a dashboard meant for a second monitor
+(no in-game overlay). 17Lands draft ratings are not in yet.
+[docs/research.md](docs/research.md) has the background: 17Lands' data rules,
+how Arena's log and card database look under Proton, and the design that
+follows from them.
+
+## Usage
+
+```sh
+python3 -m gnulligan          # then open http://127.0.0.1:8765 on the other monitor
+python3 -m gnulligan --open   # same, and open the browser
+```
+
+Python 3 (developed on 3.14), standard library only. On first start it fills in
+past games and drafts from Arena's saved session logs
+(`MTGA_Data/Logs/Logs/UTC_Log - <date>.log` in each Steam library's install) and
+from `Player-prev.log` and `Player.log`, then follows the live log. Games and picks are kept in `~/.local/share/gnulligan/gnulligan.db`
+(`--db` to change); `--log-dir` points at the log folder if it is not found in
+your Steam libraries. Run the tests with `python3 -m unittest`.
 
 ## Planned
 

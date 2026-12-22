@@ -1,0 +1,120 @@
+"""Card lookups from Arena's local card database (SQLite)."""
+
+import re
+import sqlite3
+
+COLOR_LETTERS = {1: "W", 2: "U", 3: "B", 4: "R", 5: "G"}
+TYPE_NAMES = {
+    1: "Artifact", 2: "Creature", 3: "Enchantment", 4: "Instant", 5: "Land",
+    6: "Phenomenon", 7: "Plane", 8: "Planeswalker", 9: "Scheme", 10: "Sorcery",
+    11: "Kindred", 12: "Vanguard", 13: "Dungeon", 14: "Battle", 15: "Conspiracy",
+}
+RARITY_NAMES = {0: "", 1: "basic", 2: "common", 3: "uncommon", 4: "rare", 5: "mythic"}
+WUBRG = "WUBRG"
+
+
+def _ints(text):
+    return [int(x) for x in text.split(",") if x.strip().lstrip("-").isdigit()]
+
+
+def parse_mana(text):
+    """'o1o(R/G)oU' -> ['1', 'R/G', 'U']."""
+    return [s.strip("()") for s in re.findall(r"o(\([^)]*\)|\d+|[A-Z])", text or "")]
+
+
+def mana_value(symbols):
+    total = 0
+    for s in symbols:
+        if s.isdigit():
+            total += int(s)
+        elif s not in ("X", "Y", "Z"):
+            total += 1
+    return total
+
+
+class CardDB:
+    def __init__(self, path=None):
+        self.cards = {}
+        if path:
+            self._load(path)
+
+    def _load(self, path):
+        con = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+        try:
+            names = {}
+            for loc_id, formatted, text in con.execute(
+                "SELECT LocId, Formatted, Loc FROM Localizations_enUS ORDER BY Formatted"
+            ):
+                names[loc_id] = text
+            rows = con.execute(
+                "SELECT GrpId, TitleId, ExpansionCode, Rarity, Colors, OldSchoolManaText,"
+                " Types, IsToken FROM Cards"
+            )
+            for grp, title, expansion, rarity, colors, mana, types, token in rows:
+                symbols = parse_mana(mana)
+                type_ids = _ints(types)
+                self.cards[grp] = {
+                    "id": grp,
+                    "name": names.get(title, "#%d" % grp),
+                    "set": expansion or "",
+                    "rarity": RARITY_NAMES.get(rarity, ""),
+                    "colors": "".join(
+                        c for c in WUBRG if c in {COLOR_LETTERS.get(i) for i in _ints(colors)}
+                    ),
+                    "mana": symbols,
+                    "mv": mana_value(symbols),
+                    "types": [TYPE_NAMES.get(t, str(t)) for t in type_ids],
+                    "land": 5 in type_ids,
+                    "token": bool(token),
+                }
+        finally:
+            con.close()
+
+    def get(self, grp):
+        card = self.cards.get(grp)
+        if card is None:
+            return {"id": grp, "name": "#%d" % grp, "set": "", "rarity": "", "colors": "",
+                    "mana": [], "mv": 0, "types": [], "land": False, "token": False}
+        return card
+
+    def name(self, grp):
+        return self.get(grp)["name"]
+
+    def colors(self, grp):
+        return self.get(grp)["colors"]
+
+    def is_land(self, grp):
+        return self.get(grp)["land"]
+
+
+class ClientText:
+    """Deck and event names from Arena's client localization database."""
+
+    def __init__(self, path=None):
+        self.text = {}
+        if path:
+            con = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+            try:
+                self.text = dict(con.execute(
+                    "SELECT Key, enUS FROM Loc"
+                    " WHERE Key LIKE 'Decks/%' OR Key LIKE 'Events/Event_Title_%'"
+                ))
+            finally:
+                con.close()
+
+    def deck_name(self, name):
+        """Precon decks are named by key, e.g. '?=?Loc/Decks/Precon/Precon_EPP2025_RG'."""
+        if name and name.startswith("?=?Loc/"):
+            key = name[len("?=?Loc/"):]
+            return self.text.get(key) or key.rsplit("/", 1)[-1].replace("_", " ")
+        return name
+
+    def event_name(self, event):
+        if not event:
+            return event
+        base = re.sub(r"_\d{8}$", "", event)
+        title = self.text.get("Events/Event_Title_" + base)
+        if title:
+            return title
+        # Not every event has a title in the client database (e.g. SparkyStarterDeckDuel).
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base).replace("_", " ")

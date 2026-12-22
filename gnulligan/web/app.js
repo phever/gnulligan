@@ -1,0 +1,456 @@
+"use strict";
+
+const state = { live: null, view: "live", param: null, sort: { key: "gih", asc: false } };
+const $ = (sel) => document.querySelector(sel);
+
+// ---------- formatting ----------
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+const pct = (x, digits = 1) => (x == null ? "—" : (x * 100).toFixed(digits) + "%");
+const signedPct = (x) => (x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(1) + "pp");
+
+function mana(symbols) {
+  if (!symbols || !symbols.length) return "";
+  return `<span class="mana">${symbols.map((s) => {
+    if (/^\d+$/.test(s) || s === "X") return `<span class="pip C">${esc(s)}</span>`;
+    const parts = s.split("/").filter((p) => "WUBRG".includes(p));
+    if (parts.length > 1) {
+      const css = { W: "#f8f6d8", U: "#6fb6e8", B: "#4a4340", R: "#f0846b", G: "#7cc394" };
+      return `<span class="pip" style="background:linear-gradient(135deg,${css[parts[0]]} 50%,${css[parts[1]]} 50%)"></span>`;
+    }
+    return `<span class="pip ${esc(parts[0] || "C")}">${s.includes("P") ? "φ" : ""}</span>`;
+  }).join("")}</span>`;
+}
+
+function colorPips(colors) {
+  if (!colors) return `<span class="faint">colorless</span>`;
+  return `<span class="colors" title="${esc(colors)}">${[...colors].map((c) => `<span class="pip ${c}"></span>`).join("")}</span>`;
+}
+
+function wrCell(t, { n = true } = {}) {
+  if (!t || t.wr == null) return `<span class="faint">—</span>${n && t ? `<span class="n">${t.games}</span>` : ""}`;
+  const w = t.wr;
+  const left = w >= 0.5 ? 50 : w * 100;
+  const width = Math.abs(w - 0.5) * 100;
+  const color = w >= 0.5 ? "var(--win)" : "var(--loss)";
+  return `<span class="wr"><span class="meter"><i style="left:${left}%;width:${width}%;background:${color}"></i></span>` +
+    `<span class="num">${pct(w)}</span>${n ? `<span class="n">${t.games}</span>` : ""}</span>`;
+}
+
+function result(won) {
+  if (won === true) return `<span class="res W">W</span>`;
+  if (won === false) return `<span class="res L">L</span>`;
+  return `<span class="res D">D</span>`;
+}
+
+function when(epoch) {
+  if (!epoch) return "";
+  const d = new Date(epoch * 1000);
+  const today = new Date();
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return time;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+}
+
+function chip(card, extra = "") {
+  const bar = card.colors ? (card.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[card.colors]) : "#6f6f6f";
+  return `<span class="card-chip${card.land ? " land" : ""}" title="${esc(card.types.join(" "))}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
+}
+
+function tally(t) {
+  if (!t || !t.games) return "0–0";
+  return `${t.wins}–${t.losses}`;
+}
+
+// ---------- tooltip ----------
+
+const tip = $("#tip");
+function showTip(html, ev) {
+  tip.innerHTML = html;
+  tip.classList.add("on");
+  const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px";
+  tip.style.top = ev.clientY + 14 + "px";
+}
+function hideTip() { tip.classList.remove("on"); }
+
+// ---------- header ----------
+
+function renderHeader() {
+  const live = state.live;
+  const conn = $("#conn");
+  if (live) {
+    const dot = conn.querySelector(".dot");
+    const label = conn.querySelector("span");
+    if (live.detailed_logs === false) { dot.className = "dot warn"; label.textContent = "Detailed logs off"; }
+    else if (!live.ready) { dot.className = "dot warn"; label.textContent = "Reading log…"; }
+    else if (live.game) { dot.className = "dot ok"; label.textContent = "In game"; }
+    else { dot.className = "dot ok"; label.textContent = "Watching"; }
+    $("#today").innerHTML = live.today && live.today.games ? `Today <b class="num">${tally(live.today)}</b>` : "";
+    const r = live.rank;
+    $("#rank").innerHTML = r ? `Constructed <b>${esc(r.constructedClass || "—")} ${esc(r.constructedLevel ?? "")}</b> · Limited <b>${esc(r.limitedClass || "—")} ${esc(r.limitedLevel ?? "")}</b>` : "";
+  }
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === state.view));
+}
+
+// ---------- live view ----------
+
+function byTurn(items) {
+  const turns = new Map();
+  for (const it of items) {
+    if (!turns.has(it.turn)) turns.set(it.turn, []);
+    turns.get(it.turn).push(it);
+  }
+  return [...turns.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+function turnline(items, empty) {
+  if (!items.length) return `<div class="faint">${empty}</div>`;
+  return `<div class="turnline">${byTurn(items).map(([t, its]) =>
+    `<div class="t">${t === 0 ? "start" : "T" + t}</div><div class="cards">${its.map((it) => chip(it.card)).join("")}</div>`).join("")}</div>`;
+}
+
+function renderLiveGame(g) {
+  const turnLabel = g.started ? `Turn ${g.turn} · ${g.my_turn_now ? "yours" : "theirs"}` : "Mulligan";
+  const lib = g.library_rows.filter((r) => r.total > 0);
+  const spells = lib.filter((r) => !r.land), lands = lib.filter((r) => r.land);
+  const libRows = (rows) => rows.map((r) => `
+    <tr class="${r.left ? "" : "dim"}">
+      <td>${mana(r.mana)}</td><td>${esc(r.name)}</td>
+      <td class="r num">${r.left}<span class="faint">/${r.total}</span></td>
+      <td class="r"><div class="prob"><span class="num">${pct(r.p1, 0)}</span><span class="track"><i style="width:${(r.p1 * 100).toFixed(1)}%"></i></span></div></td>
+      <td class="r num muted">${pct(r.p3, 0)}</td>
+    </tr>`).join("");
+  const landsLeft = lands.reduce((s, r) => s + r.left, 0);
+  const seenOnly = g.opp_seen.filter((s) => !g.opp_played.some((p) => p.grp === s.grp));
+  return `
+  <div class="live-head">
+    <div>
+      <div class="title">vs ${esc(g.opponent || "opponent")}</div>
+      <div class="meta">${esc(g.event || "")} · ${esc(g.deck_name || "deck")} · Game ${g.game_number}</div>
+    </div>
+    <div class="chips">
+      <span class="pill"><b>${turnLabel}</b></span>
+      ${g.on_play == null ? "" : `<span class="pill">On the <b>${g.on_play ? "play" : "draw"}</b></span>`}
+      <span class="pill">Mulligans <b class="num">${g.mulligans}</b> · opp <b class="num">${g.opp_mulligans}</b></span>
+    </div>
+  </div>
+  <div class="grid cols-3">
+    <section class="panel">
+      <h2>Library · <span class="num">${g.library ?? "?"}</span> cards · <span class="num">${landsLeft}</span> lands</h2>
+      ${g.unknown_out ? `<div class="notice" style="margin-bottom:10px">${g.unknown_out} card${g.unknown_out > 1 ? "s" : ""} left the library unseen (face down, or a message Arena summarized), so the counts below are approximate.</div>` : ""}
+      <div class="scroll"><table class="lib">
+        <thead><tr><th></th><th>Card</th><th class="r">Left</th><th class="r">Next draw</th><th class="r">In 3</th></tr></thead>
+        <tbody>${libRows(spells)}${lands.length ? `<tr><td colspan="5" class="faint" style="padding-top:12px">Lands</td></tr>` + libRows(lands) : ""}</tbody>
+      </table></div>
+    </section>
+    <section class="stack">
+      <div class="panel">
+        <div class="life">
+          <div class="box"><div class="muted">You</div><div class="v">${g.life.me ?? "—"}</div></div>
+          <div class="box"><div class="muted">${esc(g.opponent || "Opponent")}</div><div class="v">${g.life.opp ?? "—"}</div></div>
+        </div>
+      </div>
+      <div class="panel"><h2>Hand · ${g.hand.length}</h2><div class="cards" style="display:flex;flex-wrap:wrap;gap:4px">${g.hand.map((c) => chip(c)).join("") || `<span class="faint">empty</span>`}</div></div>
+      <div class="panel"><h2>Opening hand</h2><div style="display:flex;flex-wrap:wrap;gap:4px">${g.opening_hand.map((c) => chip(c)).join("") || `<span class="faint">not kept yet</span>`}</div></div>
+      <div class="panel"><h2>Your plays</h2>${turnline(g.played, "Nothing played yet.")}</div>
+    </section>
+    <section class="stack">
+      <div class="panel">
+        <h2>Opponent</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="font-size:18px;font-weight:600">${esc(g.opponent || "Opponent")}</div>${colorPips(g.opp_colors)}
+        </div>
+        <div class="muted" style="margin-top:4px">Library <span class="num">${g.opp_library ?? "?"}</span></div>
+      </div>
+      <div class="panel"><h2>Opponent's plays</h2>${turnline(g.opp_played, "Nothing yet.")}</div>
+      <div class="panel"><h2>Also seen</h2>${seenOnly.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${seenOnly.map((s) => chip(s.card)).join("")}</div>` : `<div class="faint">Nothing else revealed.</div>`}</div>
+    </section>
+  </div>`;
+}
+
+function renderDraft(d) {
+  const picked = d.picks.flatMap((p) => p.picked);
+  const counts = {};
+  for (const c of picked) for (const k of c.colors || "C") counts[k] = (counts[k] || 0) + 1;
+  const pack = [...d.pack].sort((a, b) => (a.colors || "Z").localeCompare(b.colors || "Z") || a.mv - b.mv);
+  return `
+  <div class="live-head"><div><div class="title">Drafting · Pack ${d.pack_number} Pick ${d.pick_number}</div><div class="meta">${esc(d.event || "")}</div></div></div>
+  <div class="grid cols-2">
+    <section class="panel"><h2>Current pack · ${pack.length} cards</h2>
+      <table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>
+    </section>
+    <section class="panel"><h2>Your picks · ${picked.length}</h2>
+      <div class="muted" style="margin-bottom:10px">${Object.entries(counts).map(([k, v]) => `${k === "C" ? "Colorless" : `<span class="pip ${k}" style="width:12px;height:12px;display:inline-block;vertical-align:-1px"></span>`} <span class="num">${v}</span>`).join(" &nbsp; ")}</div>
+      <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack_number}p${p.pick_number}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div>
+    </section>
+  </div>`;
+}
+
+function renderIdle(live) {
+  const last = live.last_game;
+  return `
+  ${live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : ""}
+  <div class="big-empty">
+    <div class="title">Waiting for a game</div>
+    <div class="muted" style="margin-top:6px">Start a match in Arena; this page switches to it on its own.</div>
+  </div>
+  <div class="grid cols-2" style="max-width:1100px;margin:0 auto">
+    <section class="tile"><div class="label">Today</div><div class="value num">${tally(live.today)}</div><div class="sub">${live.today && live.today.wr != null ? pct(live.today.wr) + " win rate" : "no games yet"}</div></section>
+    <section class="tile"><div class="label">Last game</div>${last ? `
+      <div class="value" style="font-size:20px;margin-top:6px">${result(last.won)} vs ${esc(last.opponent || "?")} ${colorPips(last.opp_colors)}</div>
+      <div class="sub">${esc(last.deck)} · ${esc(last.event || "")} · ${last.on_play ? "play" : "draw"} · ${last.turns} turns · ${esc(last.reason)} · ${when(last.end)}</div>` : `<div class="sub">none yet</div>`}
+    </section>
+  </div>`;
+}
+
+function renderLive() {
+  const live = state.live;
+  if (!live) return `<div class="big-empty"><div class="title">Connecting…</div></div>`;
+  if (live.game) return renderLiveGame(live.game);
+  if (live.draft) return renderDraft(live.draft);
+  return renderIdle(live);
+}
+
+// ---------- stats views ----------
+
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + " " + res.status);
+  return res.json();
+}
+
+function tiles(rec) {
+  const streak = rec.streak ? (rec.streak > 0 ? `W${rec.streak}` : `L${-rec.streak}`) : "—";
+  const t = (label, value, sub = "") => `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+  return `<div class="tiles">
+    ${t("Win rate", pct(rec.total.wr), `${tally(rec.total)} in ${rec.total.games} games`)}
+    ${t("On the play", pct(rec.play.wr), tally(rec.play))}
+    ${t("On the draw", pct(rec.draw.wr), tally(rec.draw))}
+    ${t("Streak", streak)}
+    ${t("Avg turns", rec.avg_turns != null ? rec.avg_turns.toFixed(1) : "—", "per game")}
+    ${t("Avg length", rec.avg_minutes != null ? rec.avg_minutes.toFixed(1) + "m" : "—", "per game")}
+  </div>`;
+}
+
+// Opponent color combinations: the eight most played, the rest folded into "Other".
+function topColors(rows, keep = 8) {
+  if (rows.length <= keep) return rows;
+  const rest = rows.slice(keep - 1);
+  const other = { colors: "other", games: 0, wins: 0, losses: 0 };
+  for (const r of rest) { other.games += r.games; other.wins += r.wins; other.losses += r.losses; }
+  other.wr = other.wins + other.losses ? other.wins / (other.wins + other.losses) : null;
+  return [...rows.slice(0, keep - 1), other];
+}
+
+function colorLabel(r) {
+  if (r.colors === "other") return `<span class="muted">Other</span>`;
+  if (r.colors === "?") return `<span class="faint">unknown</span>`;
+  return colorPips(r.colors);
+}
+
+function splitTable(title, rows, label) {
+  return `<section class="panel"><h2>${title}</h2><table>
+    <thead><tr><th>${label[0]}</th><th class="r">Record</th><th>Win rate</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${label[1](r)}</td><td class="r num">${tally(r)}</td><td>${wrCell(r, { n: false })}</td></tr>`).join("") || `<tr><td colspan="3" class="faint">No games</td></tr>`}</tbody></table></section>`;
+}
+
+function dailyChart(days) {
+  days = days.slice(-30);
+  if (!days.length) return `<div class="faint">No games yet.</div>`;
+  // Draw at the panel's real width so 1 SVG unit is 1px and text stays 11px.
+  const W = Math.max(600, $("#view").clientWidth - 82), H = 190, pad = { l: 28, r: 6, t: 10, b: 22 };
+  const max = Math.max(1, ...days.map((d) => Math.max(d.wins, d.losses)));
+  const mid = pad.t + (H - pad.t - pad.b) / 2;
+  const half = (H - pad.t - pad.b) / 2;
+  const step = (W - pad.l - pad.r) / days.length;
+  const bw = Math.max(4, Math.min(28, step - 2));
+  let bars = "";
+  days.forEach((d, i) => {
+    const x = pad.l + i * step + (step - bw) / 2;
+    const hw = (d.wins / max) * half, hl = (d.losses / max) * half;
+    // wins grow up from the baseline, losses down; 4px rounded data ends, 2px gap at the baseline
+    if (hw) bars += `<path d="M${x},${mid - 1} v${-(hw - 4)} a4,4 0 0 1 4,-4 h${bw - 8} a4,4 0 0 1 4,4 v${hw - 4} z" fill="var(--win)"/>`;
+    if (hl) bars += `<path d="M${x},${mid + 1} v${hl - 4} a4,4 0 0 0 4,4 h${bw - 8} a4,4 0 0 0 4,-4 v${-(hl - 4)} z" fill="var(--loss)"/>`;
+    bars += `<rect x="${pad.l + i * step}" y="${pad.t}" width="${step}" height="${H - pad.t - pad.b}" fill="transparent" data-i="${i}"/>`;
+  });
+  const labelEvery = Math.ceil(days.length / 8);
+  const ticks = days.map((d, i) => (i % labelEvery ? "" : `<text class="tick" x="${pad.l + i * step + step / 2}" y="${H - 4}" text-anchor="middle">${d.day.slice(5)}</text>`)).join("");
+  setTimeout(() => {
+    document.querySelectorAll(".chart rect[data-i]").forEach((r) => {
+      const d = days[+r.dataset.i];
+      r.addEventListener("mousemove", (ev) => showTip(`<b>${d.day}</b><br>${d.wins} wins · ${d.losses} losses<br>${pct(d.wr)} win rate`, ev));
+      r.addEventListener("mouseleave", hideTip);
+    });
+  });
+  return `<div class="legend"><span><i style="background:var(--win)"></i>Wins</span><span><i style="background:var(--loss)"></i>Losses</span></div>
+    <div class="chart"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Wins and losses per day">
+      <line x1="${pad.l}" x2="${W - pad.r}" y1="${mid}" y2="${mid}" stroke="var(--axis)"/>
+      <text class="tick" x="${pad.l - 6}" y="${pad.t + 8}" text-anchor="end">${max}</text>
+      <text class="tick" x="${pad.l - 6}" y="${H - pad.b}" text-anchor="end">${max}</text>
+      ${bars}${ticks}</svg></div>`;
+}
+
+function gamesTable(games, { deck = true } = {}) {
+  return `<table><thead><tr><th></th><th>When</th>${deck ? "<th>Deck</th>" : ""}<th>Event</th><th>Opponent</th><th></th><th>Play</th><th class="r">Mull</th><th class="r">Turns</th><th>End</th></tr></thead>
+  <tbody>${games.map((g) => `<tr${deck ? ` class="click" data-deck="${esc(g.deck_key)}"` : ""}>
+    <td>${result(g.won)}</td><td class="muted num">${when(g.start)}</td>
+    ${deck ? `<td>${colorPips(g.colors)} ${esc(g.deck)}</td>` : ""}
+    <td class="muted">${esc(g.event || "")}</td><td>${esc(g.opponent || "")}${g.opponent_bot ? ` <span class="tag">bot</span>` : ""}</td><td>${colorPips(g.opp_colors)}</td>
+    <td class="muted">${g.on_play == null ? "" : g.on_play ? "play" : "draw"}</td>
+    <td class="r num">${g.mulligans}${g.opp_mulligans ? `<span class="n">/${g.opp_mulligans}</span>` : ""}</td>
+    <td class="r num">${g.turns ?? ""}</td><td class="muted">${esc(g.reason)}</td></tr>`).join("") || `<tr><td colspan="10" class="faint">No games yet.</td></tr>`}</tbody></table>`;
+}
+
+function bindDeckRows(root) {
+  root.querySelectorAll("tr[data-deck]").forEach((tr) => tr.addEventListener("click", () => { location.hash = "#/decks/" + encodeURIComponent(tr.dataset.deck); }));
+}
+
+async function renderOverview(root) {
+  const s = await getJSON("/api/summary");
+  const rec = s.record;
+  root.innerHTML = `<div class="stack">
+    ${tiles(rec)}
+    <section class="panel"><h2>Last 30 days</h2>${dailyChart(s.daily)}</section>
+    <div class="grid cols-2">
+      ${splitTable("By event", s.events, ["Event", (r) => esc(r.event)])}
+      ${splitTable("By opponent colors", topColors(rec.opp_colors), ["Opponent", colorLabel])}
+      ${splitTable("By mulligans", Object.entries(rec.mulligans).map(([k, v]) => ({ k, ...v })), ["Mulligans", (r) => r.k])}
+      ${splitTable("By format", s.formats, ["Format", (r) => esc(r.format)])}
+    </div>
+    <section class="panel"><h2>Decks</h2><table><thead><tr><th>Deck</th><th>Event</th><th class="r">Record</th><th>Win rate</th><th>Last played</th></tr></thead>
+      <tbody>${s.decks.map((d) => `<tr class="click" data-deck="${esc(d.key)}"><td>${colorPips(d.colors)} ${esc(d.name)}</td><td class="muted">${esc(d.event || "")}</td><td class="r num">${tally(d)}</td><td>${wrCell(d, { n: false })}</td><td class="muted">${when(d.last_played)}</td></tr>`).join("")}</tbody></table></section>
+    <section class="panel"><h2>Recent games</h2>${gamesTable(s.recent)}</section>
+  </div>`;
+  bindDeckRows(root);
+}
+
+const CARD_COLS = [
+  { key: "name", label: "Card", get: (c) => c.name, str: true },
+  { key: "copies", label: "#", get: (c) => c.copies, r: true },
+  { key: "gp", label: "GP WR", get: (c) => c.gp.wr, wr: (c) => c.gp, title: "Win rate of games with the card in the deck" },
+  { key: "oh", label: "OH WR", get: (c) => c.oh.wr, wr: (c) => c.oh, title: "In the kept opening hand" },
+  { key: "gd", label: "GD WR", get: (c) => c.gd.wr, wr: (c) => c.gd, title: "Drawn after the opening hand" },
+  { key: "gih", label: "GIH WR", get: (c) => c.gih.wr, wr: (c) => c.gih, title: "Opening hand or drawn" },
+  { key: "gns", label: "GNS WR", get: (c) => c.gns.wr, wr: (c) => c.gns, title: "In the deck but never seen" },
+  { key: "iwd", label: "IWD", get: (c) => c.iwd, fmt: (c) => signedPct(c.iwd), r: true, title: "GIH WR minus GNS WR" },
+  { key: "kept", label: "Kept", get: (c) => c.kept, fmt: (c) => (c.kept == null ? "—" : pct(c.kept, 0) + `<span class="n">${c.offered}</span>`), r: true, title: "Hands offered with the card that were kept" },
+  { key: "played", label: "Played WR", get: (c) => c.played.wr, wr: (c) => c.played, title: "Games where the card was cast or played" },
+  { key: "avg_turn_played", label: "Turn", get: (c) => c.avg_turn_played, fmt: (c) => c.avg_turn_played ?? "—", r: true, title: "Average turn (yours) first played" },
+  { key: "avg_turns_held", label: "Held", get: (c) => c.avg_turns_held, fmt: (c) => c.avg_turns_held ?? "—", r: true, title: "Average turns held before playing" },
+];
+
+function cardTable(cards) {
+  const col = CARD_COLS.find((c) => c.key === state.sort.key) || CARD_COLS[5];
+  const dir = state.sort.asc ? 1 : -1;
+  const sorted = [...cards].sort((a, b) => {
+    const x = col.get(a), y = col.get(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return col.str ? dir * String(x).localeCompare(String(y)) : dir * (x - y);
+  });
+  return `<table class="cards-table"><thead><tr><th></th>${CARD_COLS.map((c) =>
+    `<th class="sortable${c.r ? " r" : ""}${c.key === state.sort.key ? " sorted" + (state.sort.asc ? " asc" : "") : ""}" data-key="${c.key}" title="${esc(c.title || "")}">${c.label}</th>`).join("")}</tr></thead>
+    <tbody>${sorted.map((c) => `<tr><td style="width:84px">${mana(c.mana)}</td>${CARD_COLS.map((col) => {
+      if (col.key === "name") return `<td>${esc(c.name)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
+      if (col.wr) return `<td>${wrCell(col.wr(c))}</td>`;
+      if (col.fmt) return `<td class="r num">${col.fmt(c)}</td>`;
+      return `<td class="r num">${col.get(c) ?? "—"}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
+async function renderDecks(root, key) {
+  const s = await getJSON("/api/summary");
+  if (!key && s.decks.length) key = s.decks[0].key;
+  const list = `<section class="panel decklist"><h2>Decks</h2>${s.decks.map((d) =>
+    `<a href="#/decks/${encodeURIComponent(d.key)}" class="${d.key === key ? "active" : ""}"><span><span class="dn">${esc(d.name)}</span><br><span class="faint" style="font-size:12px">${colorPips(d.colors)} ${esc(d.event || "")}</span></span><span class="num muted">${tally(d)}</span></a>`).join("") || `<div class="faint">No decks yet.</div>`}</section>`;
+  if (!key) { root.innerHTML = `<div class="grid cols-side">${list}<div></div></div>`; return; }
+  const d = await getJSON("/api/deck?key=" + encodeURIComponent(key));
+  const rec = d.record;
+  root.innerHTML = `<div class="grid cols-side">${list}<div class="stack">
+    <div class="live-head"><div><div class="title">${esc(d.name)} ${colorPips(d.colors)}</div><div class="meta">${esc(d.event || "")}</div></div></div>
+    ${tiles(rec)}
+    <div class="grid cols-2">
+      ${splitTable("By mulligans", Object.entries(rec.mulligans).map(([k, v]) => ({ k, ...v })), ["Mulligans", (r) => r.k])}
+      ${splitTable("By opponent colors", topColors(rec.opp_colors), ["Opponent", colorLabel])}
+    </div>
+    <section class="panel"><h2>Cards</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">Small numbers are game counts. Turn and Held count your own turns.</div>${cardTable(d.cards)}</section>
+    <section class="panel"><h2>Games</h2>${gamesTable(d.games, { deck: false })}</section>
+  </div></div>`;
+  bindSort(root, d.cards);
+}
+
+function bindSort(root, cards) {
+  root.querySelectorAll("th.sortable").forEach((th) => th.addEventListener("click", () => {
+    const k = th.dataset.key;
+    state.sort = { key: k, asc: state.sort.key === k ? !state.sort.asc : k === "name" };
+    root.querySelector(".cards-table").outerHTML = cardTable(cards);
+    bindSort(root, cards);
+  }));
+}
+
+async function renderDrafts(root) {
+  const s = await getJSON("/api/drafts");
+  root.innerHTML = `<div class="grid cols-2">
+    <section class="stack">${s.drafts.map((d) => `<div class="panel"><h2>${esc(d.event || "Draft")} · ${when(d.time)} · ${d.picks.length} picks</h2>
+      <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
+    <section class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
+      <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
+      <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
+    </section></div>`;
+}
+
+async function renderGames(root) {
+  const s = await getJSON("/api/summary");
+  root.innerHTML = `<section class="panel"><h2>Recent games</h2>${gamesTable(s.recent)}</section>`;
+  bindDeckRows(root);
+}
+
+// ---------- routing ----------
+
+async function render() {
+  const root = $("#view");
+  renderHeader();
+  try {
+    if (state.view === "live") root.innerHTML = renderLive();
+    else if (state.view === "overview") await renderOverview(root);
+    else if (state.view === "decks") await renderDecks(root, state.param);
+    else if (state.view === "drafts") await renderDrafts(root);
+    else if (state.view === "games") await renderGames(root);
+  } catch (err) {
+    root.innerHTML = `<div class="notice">Couldn't load this view: ${esc(err.message)}</div>`;
+  }
+}
+
+function route() {
+  const [, view, param] = (location.hash || "#/live").split("/");
+  state.view = view || "live";
+  state.param = param ? decodeURIComponent(param) : null;
+  render();
+}
+
+window.addEventListener("hashchange", route);
+
+function connect() {
+  const es = new EventSource("/api/stream");
+  es.addEventListener("live", (ev) => {
+    const prev = state.live;
+    state.live = JSON.parse(ev.data);
+    const started = state.live.game && !(prev && prev.game);
+    if (started && state.view !== "live") { location.hash = "#/live"; return; }
+    renderHeader();
+    if (state.view === "live") $("#view").innerHTML = renderLive();
+  });
+  es.addEventListener("stats", () => { if (state.view !== "live") render(); });
+  es.onerror = () => {
+    const conn = $("#conn");
+    conn.querySelector(".dot").className = "dot bad";
+    conn.querySelector("span").textContent = "Disconnected";
+  };
+}
+
+route();
+connect();
