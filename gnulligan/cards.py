@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from functools import cached_property
 
 COLOR_LETTERS = {1: "W", 2: "U", 3: "B", 4: "R", 5: "G"}
 TYPE_NAMES = {
@@ -35,6 +36,7 @@ def mana_value(symbols):
 class CardDB:
     def __init__(self, path=None):
         self.cards = {}
+        self.counters = {}  # counter type -> name, e.g. 1 -> "+1/+1"
         if path:
             self._load(path)
 
@@ -67,8 +69,27 @@ class CardDB:
                     "land": 5 in type_ids,
                     "token": bool(token),
                 }
+            for value, name in con.execute(
+                "SELECT e.Value, l.Loc FROM Enums e JOIN Localizations_enUS l ON l.LocId = e.LocId"
+                " WHERE e.Type = 'CounterType' ORDER BY l.Formatted"
+            ):
+                self.counters[value] = re.sub(r"<[^>]*>", "", name or "")
         finally:
             con.close()
+
+    @cached_property
+    def _printings(self):
+        first = {}
+        for grp in sorted(self.cards):
+            card = self.cards[grp]
+            if not card["token"]:
+                first.setdefault((card["name"], tuple(card["mana"]), tuple(card["types"])), grp)
+        return first
+
+    def canon(self, grp):
+        """One GrpId for every printing of a card, so stats don't split by art."""
+        card = self.get(grp)
+        return self._printings.get((card["name"], tuple(card["mana"]), tuple(card["types"])), grp)
 
     def get(self, grp):
         card = self.cards.get(grp)

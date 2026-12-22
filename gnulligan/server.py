@@ -4,9 +4,11 @@ Endpoints (all JSON unless noted):
   /                 the dashboard (static files from gnulligan/web)
   /api/live         game or draft in progress, last game, rank, today's record
   /api/summary      overall record, splits, decks, recent games
-  /api/deck?key=    one deck's record and per-card stats
+  /api/deck?key=    one deck's versions, record and per-card stats (&version= for one version)
+  /api/match?id=    the games of one match, including one being played
+  /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
-  /api/stream       server-sent events: "live" and "stats" when they change
+  /api/stream       server-sent events: "live", "stats" and "replay" when they change
 """
 
 import json
@@ -22,6 +24,9 @@ from urllib.parse import parse_qs, urlparse
 
 from . import cards, logfile, stats, store, tracker
 
+# Raise when the tracker learns to extract more or fixes a mistake, so that saved
+# session logs are read again.
+PARSER_VERSION = 2
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
 
@@ -44,13 +49,30 @@ class App:
         self.text = cards.ClientText(client_text_path)
         self.lock = threading.Lock()
         self.tracker = tracker.Tracker(on_game=self._on_game, on_pick=self._on_pick,
-                                       on_rank=lambda r: self.store.set_meta("rank", r))
+                                       on_rank=lambda r: self.store.set_meta("rank", r),
+                                       on_deck=self._on_deck, on_match=self._on_match,
+                                       on_replay=self._on_replay)
         self.stats_version = 0
         self.ready = False
         self.error = None
 
     def _on_game(self, record):
-        self.store.add_game(record)
+        # A game we joined midway must not replace the full record of it.
+        if not (record["partial"] and self.store.has_game(record["match_id"], record["game_number"])):
+            self.store.add_game(record)
+        self.stats_version += 1
+
+    def _on_replay(self, record, replay):
+        key = (record["match_id"], record["game_number"])
+        if not (record["partial"] and key in self.store.replay_keys()):
+            self.store.add_replay(*key, replay)
+
+    def _on_deck(self, deck):
+        self.store.add_deck(deck)
+        self.stats_version += 1
+
+    def _on_match(self, match_id, won):
+        self.store.add_match(match_id, won)
         self.stats_version += 1
 
     def _on_pick(self, pick):
@@ -74,7 +96,7 @@ class App:
         so reading a session twice changes nothing."""
         done = 0
         for path in self.archives:
-            key = "imported:" + path
+            key = "imported:%d:%s" % (PARSER_VERSION, path)
             size = os.path.getsize(path)
             if self.store.get_meta(key) == size:
                 continue
@@ -117,9 +139,73 @@ class App:
     def card(self, grp):
         return self.db.get(int(grp))
 
+    def _replay_flags(self, rows):
+        have = self.store.replay_keys()
+        for row in rows:
+            row["replay"] = (row["match_id"], row["game_number"]) in have
+        return rows
+
+    def replay_state(self):
+        """What the current game's replay looks like, to tell when it has grown."""
+        game = self.tracker.game
+        if game is None:
+            return None
+        return {"match": game.match_id, "game": game.game_number, "rev": game.recorder.rev,
+                "total": len(game.recorder.frames), "live": not game.finished}
+
+    def replay(self, match_id, game_number, start=0, rev=None):
+        with self.lock:
+            game = self.tracker.game
+            live = (game is not None and not game.finished
+                    and (game.match_id, game.game_number) == (match_id, game_number))
+            data = None
+            if live:
+                data = {"rev": game.recorder.rev, "frames": list(game.recorder.frames)}
+        if data is None:
+            data = self.store.replay(match_id, game_number)
+        if data is None:
+            return None
+        if rev != data["rev"] or start > len(data["frames"]):
+            start = 0  # an Undo took back frames the page already has
+        frames = data["frames"][start:]
+        grps, counters = set(), set()
+        for frame in frames:
+            for card in frame["stack"]:
+                grps.add(card["g"])
+            for side in ("me", "opp"):
+                for zone in ("hand", "bf", "gy", "ex", "cmd"):
+                    for card in frame[side][zone]:
+                        grps.add(card["g"])
+                        counters.update(kind for kind, _n in card.get("c", ()))
+            for event in frame["log"]:
+                grps.update([event.get("g"), (event.get("to") or {}).get("g"), *event.get("gs", ())])
+        return {"rev": data["rev"], "live": live, "from": start, "total": len(data["frames"]),
+                "frames": frames, "cards": {g: self.card(g) for g in grps if g},
+                "counters": {k: self.db.counters.get(k, "counter") for k in counters}}
+
+    def match(self, match_id):
+        detail = stats.match_detail(self.store.games(), match_id, self.db, self.text,
+                                    self.store.matches())
+        if detail:
+            self._replay_flags(detail["games"])
+        with self.lock:
+            game = self.tracker.live()["game"]
+        if game and game["match_id"] == match_id:
+            detail = detail or {"match_id": match_id, "won": None, "games": []}
+            detail["games"] = [g for g in detail["games"] if g["game_number"] != game["game_number"]]
+            detail["games"].append({
+                "match_id": match_id, "game_number": game["game_number"], "won": None, "live": True,
+                "replay": True, "opponent": game["opponent"], "on_play": game["on_play"],
+                "event": self.text.event_name(game["event_id"]), "best_of": game["best_of"],
+                "deck": self.text.deck_name(game["deck_name"]), "deck_key": game["deck_id"],
+                "boarded": stats.list_changes(game["registered"]["main"], game["deck"], self.db),
+            })
+        return detail
+
     def live(self):
         with self.lock:
             state = self.tracker.live()
+        games = self.store.games()
         state["ready"] = self.ready
         state["error"] = self.error
         state["log_dir"] = self.log_dir
@@ -142,7 +228,17 @@ class App:
             game["event"] = self.text.event_name(game["event_id"])
             game["deck_name"] = self.text.deck_name(game["deck_name"])
             game["opp_colors"] = stats.opp_colors(game, self.db)
-            del game["deck"], game["remaining"]
+            mine = [g for g in games if stats.deck_key(g) == game["deck_id"]]
+            versions = stats.deck_versions(mine, self.store.decks().get(game["deck_id"]), self.db)
+            vid = stats.version_id(game["registered"]["main"], game["registered"]["side"], self.db)
+            game["version"] = next((v["number"] for v in versions if v["id"] == vid), None)
+            game["boarded"] = stats.list_changes(game["registered"]["main"], game["deck"], self.db)
+            game["match_opp_seen"] = [self.card(g) for g in game["match_opp_seen"]]
+            del game["deck"], game["remaining"], game["registered"]
+        if state["between"]:
+            state["between"]["opp_seen"] = sorted(
+                (self.card(g) for g in state["between"]["opp_seen"]),
+                key=lambda c: (c["land"], c["mv"], c["name"]))
         draft = state["draft"]
         if draft:
             draft["event"] = self.text.event_name(draft["event"])
@@ -151,17 +247,24 @@ class App:
                               for p in draft["picks"]]
         if state["last_game"]:
             state["last_game"] = stats.game_row(state["last_game"], self.db, self.text)
+            self._replay_flags([state["last_game"]])
         state["rank"] = state["rank"] or self.store.get_meta("rank")
         midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
-        today = [g for g in self.store.games() if (g.get("start") or 0) >= midnight]
+        today = [g for g in games if (g.get("start") or 0) >= midnight]
         state["today"] = stats.record(today, self.db)["total"]
         return state
 
     def summary(self):
-        return stats.summary(self.store.games(), self.db, self.text)
+        summary = stats.summary(self.store.games(), self.db, self.text, self.store.decks())
+        self._replay_flags(summary["recent"])
+        return summary
 
-    def deck(self, key):
-        return stats.deck_detail(self.store.games(), key, self.db, self.text)
+    def deck(self, key, version=None):
+        detail = stats.deck_detail(self.store.games(), key, self.db, self.text, self.store.decks(),
+                                   self.store.matches(), version)
+        if detail:
+            self._replay_flags(detail["games"])
+        return detail
 
     def drafts(self):
         return stats.drafts(self.store.picks(), self.db, self.text)
@@ -191,8 +294,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/summary":
             return self._json(app.summary())
         if url.path == "/api/deck":
-            detail = app.deck(query.get("key", [""])[0])
+            detail = app.deck(query.get("key", [""])[0], query.get("version", [None])[0])
             return self._json(detail, 200 if detail else 404)
+        if url.path == "/api/match":
+            detail = app.match(query.get("id", [""])[0])
+            return self._json(detail, 200 if detail else 404)
+        if url.path == "/api/replay":
+            try:
+                number, start, rev = (int(query.get(k, [d])[0]) for k, d in
+                                      (("game", "1"), ("from", "0"), ("rev", "-1")))
+            except ValueError:
+                return self._json({"error": "game, from and rev must be numbers"}, 400)
+            replay = app.replay(query.get("match", [""])[0], number, max(start, 0), rev)
+            return self._json(replay, 200 if replay else 404)
         if url.path == "/api/drafts":
             return self._json(app.drafts())
         if url.path == "/api/stream":
@@ -221,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         app = self.app
-        live_seen = stats_seen = None
+        live_seen = stats_seen = replay_seen = None
         last_write = time.monotonic()
         try:
             while True:
@@ -233,6 +347,10 @@ class Handler(BaseHTTPRequestHandler):
                 if app.stats_version != stats_seen and app.ready:
                     stats_seen = app.stats_version
                     self._event("stats", {"version": stats_seen})
+                replay = app.replay_state()
+                if replay != replay_seen and app.ready:
+                    replay_seen = replay
+                    self._event("replay", replay)
                 if time.monotonic() - last_write > 15:
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()

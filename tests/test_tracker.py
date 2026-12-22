@@ -10,9 +10,11 @@ from tests.fakelog import (BATTLEFIELD, GRAVE1, HAND1, HAND2, LIB1, LIB2, STACK,
 # Our deck: 2x Bear (1), 1x Bolt (2), 3x Forest (3); 6 cards keeps the fixture small.
 BEAR, BOLT, FOREST = 1001, 1002, 1003
 OPP_SPELL, OPP_LAND = 2001, 2002
+SIDE = 1004  # one sideboard card
 DECK = [BEAR, BEAR, BOLT, FOREST, FOREST, FOREST]
 MATCH = "match-1"
-INFO = {"matchID": MATCH, "gameNumber": 1, "superFormat": "SuperFormat_Constructed"}
+INFO = {"matchID": MATCH, "gameNumber": 1, "superFormat": "SuperFormat_Constructed",
+        "matchWinCondition": "MatchWinCondition_Best2of3"}
 
 
 def game_log(mulligan=False, summarize=False, queue_draw=False, duplicate=False, undo=False):
@@ -20,7 +22,7 @@ def game_log(mulligan=False, summarize=False, queue_draw=False, duplicate=False,
     log = FakeLog()
     log.courses("Ladder", "deck-1", "Green Stuff")
     log.room(MATCH, "Ladder", "Opponent")
-    log.connect(DECK)
+    log.connect(DECK, [SIDE])
     log.state(game_info={**INFO, "stage": "GameStage_Start"})
     # Opening deal: hand of 3 (ids 10-12), library of 3 (13-15).
     log.state(turn={"activePlayer": 1},
@@ -185,7 +187,61 @@ class TrackerTest(unittest.TestCase):
         log.state(game_info={"matchID": "match-2", "gameNumber": 1, "stage": "GameStage_Start"})
         t, _ = run(log)
         self.assertEqual(t.game.deck, {BOLT: 2})
+        self.assertEqual(t.game.registered["main"], {BOLT: 2})
         self.assertEqual(t.game.seat, 1)
+
+
+class MatchTest(unittest.TestCase):
+    """Best-of-three: game 2 is played with a sideboarded deck."""
+
+    def log(self):
+        log = game_log()
+        # game_log() ends with the match over; cut that so the match goes on.
+        cut = next(i for i, l in enumerate(log.lines) if "MatchCompleted" in l) - 1
+        del log.lines[cut:]
+        log.submit_deck([BEAR, BEAR, SIDE, FOREST, FOREST, FOREST], [BOLT])
+        g1 = {"scope": "MatchScope_Game", "result": "ResultType_WinLoss", "winningTeamId": 1}
+        g2 = {**g1, "winningTeamId": 2, "reason": "ResultReason_Game"}
+        info = {**INFO, "gameNumber": 2}
+        log.state(game_info={**info, "stage": "GameStage_Start", "results": [g1]})
+        log.state(turn={"turnNumber": 1, "activePlayer": 2},
+                  zones=zones({HAND1: [410, 411], LIB1: [413]}),
+                  objects=[card(410, SIDE, 1, HAND1), card(411, FOREST, 1, HAND1)])
+        # Arena lists the results of every game so far, oldest first.
+        log.state(game_info={**info, "stage": "GameStage_GameOver", "results": [g1, g2]})
+        return log
+
+    def test_each_game_gets_its_own_result(self):
+        _, games = run(self.log())
+        self.assertEqual([(g["game_number"], g["won"]) for g in games], [(1, True), (2, False)])
+
+    def test_sideboarded_game_keeps_registered_deck(self):
+        _, games = run(self.log())
+        self.assertEqual(games[1]["deck"], {str(BEAR): 2, str(SIDE): 1, str(FOREST): 3})
+        for g in games:
+            self.assertEqual(g["registered"], {"main": {str(BEAR): 2, str(BOLT): 1, str(FOREST): 3},
+                                               "side": {str(SIDE): 1}})
+
+
+class SavedDeckTest(unittest.TestCase):
+    def test_deck_builder_save(self):
+        request = {"Summary": {"DeckId": "deck-1", "Name": "Green Stuff",
+                               "Attributes": [{"name": "Format", "value": "Standard"}]},
+                   "Deck": {"MainDeck": [{"cardId": BEAR, "quantity": 2}, {"cardId": BEAR, "quantity": 1}],
+                            "Sideboard": [{"cardId": SIDE, "quantity": 1}]}, "ActionType": "Updated"}
+        log = FakeLog()
+        log.lines.append("[UnityCrossThreadLogger]==> DeckUpsertDeckV3 %s\n"
+                         % json.dumps({"id": "1", "request": json.dumps(request)}))
+        decks = []
+        t = tracker.Tracker(on_deck=decks.append)
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write(log.text())
+        for entry in logfile.read_entries(f.name):
+            t.process(entry)
+        os.unlink(f.name)
+        self.assertEqual(len(decks), 1)
+        self.assertEqual((decks[0]["deck_name"], decks[0]["format"]), ("Green Stuff", "Standard"))
+        self.assertEqual((decks[0]["main"], decks[0]["side"]), ({str(BEAR): 3}, {str(SIDE): 1}))
 
 
 class DraftTest(unittest.TestCase):

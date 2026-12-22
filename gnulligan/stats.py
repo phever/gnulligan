@@ -14,9 +14,15 @@ Per-card metrics follow the 17Lands definitions, applied to the player's own gam
   (turns between getting the card and first playing it).
 
 A draw counts as a game but neither a win nor a loss.
+
+Game 1 of a match is preboard, later games are postboard. A deck's versions are the
+different 75s it was registered with, numbered in the order they were first played;
+going back to an older list goes back to that version. All printings of a card count
+as the same card.
 """
 
 import hashlib
+import json
 import time
 from collections import Counter, defaultdict
 
@@ -28,6 +34,97 @@ def deck_key(game):
         return game["deck_id"]
     cards = ",".join("%s:%s" % kv for kv in sorted(game.get("deck", {}).items()))
     return "cards:" + hashlib.sha1(cards.encode()).hexdigest()[:12]
+
+
+def _by_name(cards, db):
+    counts = Counter()
+    for grp, n in cards.items():
+        counts[db.name(int(grp))] += n
+    return counts
+
+
+def version_id(main, side, db):
+    lists = [sorted(_by_name(cards, db).items()) for cards in (main, side)]
+    return hashlib.sha1(json.dumps(lists).encode()).hexdigest()[:10]
+
+
+def registered(games):
+    """match id -> the deck it was entered with, from the match's earliest game."""
+    first = {}
+    for g in games:
+        seen = first.get(g["match_id"])
+        if seen is None or g["game_number"] < seen["game_number"]:
+            first[g["match_id"]] = g
+    return {m: g.get("registered") or {"main": g.get("deck", {}), "side": g.get("sideboard", {})}
+            for m, g in first.items()}
+
+
+def deck_versions(games, saved, db):
+    """One deck's versions, oldest first. The newest saved list is included even
+    if it hasn't been played, and is the current version."""
+    lists = registered(games)
+    versions = {}
+
+    def version(deck):
+        vid = version_id(deck["main"], deck["side"], db)
+        return versions.setdefault(vid, {"id": vid, "number": len(versions) + 1, "main": deck["main"],
+                                         "side": deck["side"], "games": [], "current": False})
+
+    current = None
+    for g in games:
+        current = version(lists[g["match_id"]])
+        current["games"].append(g)
+    if saved:
+        current = version(saved)
+    if current:
+        current["current"] = True
+    return list(versions.values())
+
+
+def list_changes(before, after, db):
+    """[{"name", "n"}] with n > 0 for added copies and n < 0 for removed ones."""
+    old, new = _by_name(before, db), _by_name(after, db)
+    changes = [{"name": name, "n": new[name] - old[name]} for name in set(old) | set(new)
+               if new[name] != old[name]]
+    return sorted(changes, key=lambda c: (c["n"] < 0, c["name"]))
+
+
+def match_tally(games, results):
+    """Match wins and losses. A match with no logged result counts only if one
+    side reached the games it needs; one still being played doesn't count."""
+    matches = defaultdict(list)
+    for g in games:
+        matches[g["match_id"]].append(g)
+    tally = Tally()
+    for match_id, gs in matches.items():
+        if match_id in results:
+            tally.add(results[match_id])
+            continue
+        need = ((gs[0].get("best_of") or 1) + 1) // 2
+        if sum(g["won"] is True for g in gs) >= need:
+            tally.add(True)
+        elif sum(g["won"] is False for g in gs) >= need:
+            tally.add(False)
+    return tally
+
+
+def boarding(games, db):
+    """GrpId -> in how many of these games copies were sided in and out."""
+    lists = registered(games)
+    out = defaultdict(lambda: {"in": 0, "out": 0})
+    for g in games:
+        if g["game_number"] == 1:
+            continue
+        before, after = Counter(), Counter()
+        for counts, deck in ((before, lists[g["match_id"]]["main"]), (after, g.get("deck", {}))):
+            for grp, n in deck.items():
+                counts[db.canon(int(grp))] += n
+        for grp in set(before) | set(after):
+            if after[grp] > before[grp]:
+                out[grp]["in"] += 1
+            elif after[grp] < before[grp]:
+                out[grp]["out"] += 1
+    return dict(out)
 
 
 class Tally:
@@ -127,12 +224,14 @@ def card_stats(games, db):
         return rows[grp]
 
     for g in games:
-        deck = {int(k): v for k, v in g.get("deck", {}).items()}
-        oh = set(g.get("opening_hand", []))
-        drawn = {d["grp"] for d in g.get("drawn", [])} - oh
+        deck = Counter()
+        for k, v in g.get("deck", {}).items():
+            deck[db.canon(int(k))] += v
+        oh = {db.canon(grp) for grp in g.get("opening_hand", [])}
+        drawn = {db.canon(d["grp"]) for d in g.get("drawn", [])} - oh
         first_play = {}
         for p in g.get("played", []):
-            first_play.setdefault(p["grp"], p)
+            first_play.setdefault(db.canon(p["grp"]), p)
         for grp, copies in deck.items():
             r = row(grp)
             r["copies"] = max(r["copies"], copies)
@@ -150,7 +249,7 @@ def card_stats(games, db):
                 r["turns"].append(first_play[grp]["turn"])
                 r["held"].append(first_play[grp].get("held"))
         for hand in g.get("mull_hands", []):
-            for grp in set(hand["hand"]):
+            for grp in {db.canon(c) for c in hand["hand"]}:
                 if grp in deck:
                     r = row(grp)
                     r["offered"] += 1
@@ -178,7 +277,7 @@ def card_stats(games, db):
     return out
 
 
-def deck_list(games, db, text):
+def deck_list(games, db, text, saved):
     groups = defaultdict(list)
     for g in games:
         groups[deck_key(g)].append(g)
@@ -192,9 +291,19 @@ def deck_list(games, db, text):
             "colors": my_colors(last, db),
             "format": (last.get("super_format") or "").replace("SuperFormat_", ""),
             "last_played": last.get("start"),
+            "saved": (saved.get(key) or {}).get("time"),
+            "versions": len(deck_versions(gs, saved.get(key), db)),
             **tally_of(gs).json(),
         })
-    decks.sort(key=lambda d: -(d["last_played"] or 0))
+    for key, deck in saved.items():
+        if key not in groups:
+            decks.append({
+                "key": key, "name": text.deck_name(deck["deck_name"]) or "Unnamed deck",
+                "event": None, "colors": my_colors({"deck": deck["main"]}, db),
+                "format": deck["format"], "last_played": None, "saved": deck["time"],
+                "versions": 1, **Tally().json(),
+            })
+    decks.sort(key=lambda d: -max(d["last_played"] or 0, d["saved"] or 0))
     return decks
 
 
@@ -211,7 +320,7 @@ def deck_label(game, text):
 
 def game_row(g, db, text):
     return {
-        "match_id": g["match_id"], "game_number": g["game_number"],
+        "match_id": g["match_id"], "game_number": g["game_number"], "best_of": g.get("best_of"),
         "start": g.get("start"), "end": g.get("end"),
         "event": text.event_name(g.get("event_id")), "deck": deck_label(g, text),
         "deck_key": deck_key(g), "colors": my_colors(g, db),
@@ -224,7 +333,7 @@ def game_row(g, db, text):
     }
 
 
-def summary(games, db, text):
+def summary(games, db, text, saved):
     by_event = defaultdict(list)
     by_format = defaultdict(list)
     for g in games:
@@ -236,7 +345,7 @@ def summary(games, db, text):
                          key=lambda r: -r["games"]),
         "formats": sorted(({"format": k, **tally_of(v).json()} for k, v in by_format.items()),
                           key=lambda r: -r["games"]),
-        "decks": deck_list(games, db, text),
+        "decks": deck_list(games, db, text, saved),
         "recent": [game_row(g, db, text) for g in reversed(games[-25:])],
         "daily": daily(games),
     }
@@ -252,20 +361,74 @@ def daily(games, now=None):
     return [{"day": d, **t.json()} for d, t in sorted(days.items())]
 
 
-def deck_detail(games, key, db, text):
+def _tallies(games, results):
+    return {
+        "total": tally_of(games).json(),
+        "pre": tally_of([g for g in games if g["game_number"] == 1]).json(),
+        "post": tally_of([g for g in games if g["game_number"] > 1]).json(),
+        "matches": match_tally(games, results).json(),
+    }
+
+
+def _card_rows(cards, db):
+    counts = Counter()
+    for grp, n in cards.items():
+        counts[db.canon(int(grp))] += n
+    rows = [{**db.get(grp), "n": n} for grp, n in counts.items()]
+    return sorted(rows, key=lambda c: (c["land"], c["mv"], c["name"]))
+
+
+def deck_detail(games, key, db, text, saved, results, version=None):
+    """One deck's page: its versions, and the stats of one version or of all."""
     gs = [g for g in games if deck_key(g) == key]
-    if not gs:
+    stored = saved.get(key)
+    if not gs and not stored:
         return None
-    last = gs[-1]
+    versions = deck_versions(gs, stored, db)
+    shown = next((v for v in versions if v["id"] == version), None)
+    current = next(v for v in versions if v["current"])
+    rows = []
+    for i, v in enumerate(versions):
+        before = versions[i - 1] if i else None
+        rows.append({
+            "id": v["id"], "number": v["number"], "current": v["current"],
+            "first_played": v["games"][0].get("start") if v["games"] else None,
+            "changes": before and {part: list_changes(before[part], v[part], db)
+                                   for part in ("main", "side")},
+            **_tallies(v["games"], results),
+        })
+    played = shown["games"] if shown else gs
+    pre = [g for g in played if g["game_number"] == 1]
+    post = [g for g in played if g["game_number"] > 1]
+    last = gs[-1] if gs else {"deck": stored["main"], "deck_name": stored["deck_name"]}
     return {
         "key": key,
-        "name": deck_label(last, text),
+        "name": deck_label(stored or last, text),
         "event": text.event_name(last.get("event_id")),
-        "colors": my_colors(last, db),
-        "record": record(gs, db),
-        "cards": card_stats(gs, db),
-        "games": [game_row(g, db, text) for g in reversed(gs)],
+        "colors": my_colors({"deck": (shown or current)["main"]}, db),
+        "versions": rows,
+        "version": shown and shown["id"],
+        "all": _tallies(gs, results),
+        "list": {part: _card_rows((shown or current)[part], db) for part in ("main", "side")},
+        "record": record(played, db),
+        **{k: v for k, v in _tallies(played, results).items() if k != "total"},
+        "cards": {"all": card_stats(played, db), "pre": card_stats(pre, db),
+                  "post": card_stats(post, db)},
+        "boarding": boarding(played, db),
+        "games": [game_row(g, db, text) for g in reversed(played)],
     }
+
+
+def match_detail(games, match_id, db, text, results):
+    """The games of one match, for the replay page."""
+    gs = sorted((g for g in games if g["match_id"] == match_id), key=lambda g: g["game_number"])
+    if not gs:
+        return None
+    before = registered(gs)[match_id]["main"]
+    rows = []
+    for g in gs:
+        rows.append({**game_row(g, db, text), "boarded": list_changes(before, g.get("deck", {}), db)})
+    return {"match_id": match_id, "won": results.get(match_id), "games": rows}
 
 
 def drafts(picks, db, text):

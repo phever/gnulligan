@@ -13,6 +13,8 @@ What the log provides (Detailed Logs on):
 - ``ClientToGremessage``: our own decisions (mulligan, deck submission).
 - ``<== EventGetCoursesV2`` / ``EventSetDeckV3`` / ``EventJoin``: which deck is
   registered for which event.
+- ``==> DeckUpsertDeckV3`` / ``EventSetDeckV3``: a deck's full list, logged when it is
+  saved in the deck builder and when it is picked for a queue.
 """
 
 import json
@@ -20,11 +22,15 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
+from . import replay
+
 # A header that is only a timestamp precedes "<== Response(id)" lines. These
 # stamps are UTC; the "<time>: Match to <id>:" headers are local time, so only
 # the first kind is used (GRE messages carry their own epoch timestamps).
 UTC_HEADER = re.compile(r"^\[UnityCrossThreadLogger\](\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2} [AP]M)\s*$")
 RESPONSE = re.compile(r"^<== (\w+)\(", re.M)
+BEST_OF = {"MatchWinCondition_SingleElimination": 1, "MatchWinCondition_Best2of3": 3,
+           "MatchWinCondition_Best3of5": 5}
 CARD_OBJECTS = ("GameObjectType_Card", "GameObjectType_SplitCard")
 
 
@@ -51,11 +57,20 @@ def _deck_counts(grp_ids):
     return dict(Counter(int(g) for g in grp_ids))
 
 
+def _json_counts(counts):
+    return {str(k): v for k, v in (counts or {}).items()}
+
+
+def _listed_counts(items):
+    out = Counter()
+    for item in items or []:
+        out[int(item["cardId"])] += int(item["quantity"])
+    return dict(out)
+
+
 def _course_deck(course):
     deck = course.get("CourseDeck") or {}
-    main = {}
-    for item in deck.get("MainDeck") or []:
-        main[int(item["cardId"])] = main.get(int(item["cardId"]), 0) + int(item["quantity"])
+    main = _listed_counts(deck.get("MainDeck"))
     summary = course.get("CourseDeckSummary") or {}
     return {
         "deck_id": summary.get("DeckId"),
@@ -65,12 +80,17 @@ def _course_deck(course):
 
 
 class Game:
-    def __init__(self, match_id, game_number, seat, deck, sideboard):
+    def __init__(self, match_id, game_number, seat, deck, sideboard, registered=None):
         self.match_id = match_id
         self.game_number = game_number
         self.seat = seat
         self.deck = dict(deck or {})
         self.sideboard = dict(sideboard or {})
+        # The deck the match was entered with; ``deck`` is this game's, after sideboarding.
+        self.registered = registered or {"main": self.deck, "side": self.sideboard}
+        self.best_of = None
+        self.partial = False  # joined mid-game, so the opening is unknown
+        self.recorder = replay.Recorder()
         self.super_format = None
         self.zones = {}  # zone id -> (type, owner)
         self.zone_members = {}  # zone id -> [instance ids]
@@ -171,8 +191,11 @@ class Game:
             "match_id": self.match_id,
             "game_number": self.game_number,
             "super_format": self.super_format,
-            "deck": {str(k): v for k, v in self.deck.items()},
-            "sideboard": {str(k): v for k, v in self.sideboard.items()},
+            "best_of": self.best_of,
+            "partial": self.partial,
+            "deck": _json_counts(self.deck),
+            "sideboard": _json_counts(self.sideboard),
+            "registered": {k: _json_counts(v) for k, v in self.registered.items()},
             "seat": self.seat,
             "on_play": self.on_play,
             "mulligans": self.mulligans,
@@ -193,14 +216,19 @@ class Game:
 
 
 class Tracker:
-    def __init__(self, on_game=None, on_pick=None, on_rank=None):
+    def __init__(self, on_game=None, on_pick=None, on_rank=None, on_deck=None, on_match=None,
+                 on_replay=None):
         self.on_game = on_game or (lambda record: None)
         self.on_pick = on_pick or (lambda pick: None)
         self.on_rank = on_rank or (lambda rank: None)
+        self.on_deck = on_deck or (lambda deck: None)
+        self.on_match = on_match or (lambda match_id, won: None)
+        self.on_replay = on_replay or (lambda record, replay: None)
         self.courses = {}  # event name -> deck info
         self.match = None
-        self.connect = {"seat": None, "deck": None, "sideboard": None}
+        self.connect = {"seat": None, "deck": None, "sideboard": None, "registered": None}
         self.game = None
+        self.suspended = None  # a game cut off by Arena closing, in case it reconnects
         self.last_game = None
         self.draft = None
         self.draft_event = None
@@ -211,9 +239,11 @@ class Tracker:
 
     def new_session(self):
         """Arena restarted: a game or draft left open in the old log is over."""
+        if self.game is not None and self.game.started and not self.game.finished:
+            self.suspended = self.game
         self.match = None
         self.game = None
-        self.connect = {"seat": None, "deck": None, "sideboard": None}
+        self.connect = {"seat": None, "deck": None, "sideboard": None, "registered": None}
         self._changed()
 
     # ---- entry routing -------------------------------------------------
@@ -237,6 +267,8 @@ class Tracker:
                 self._time(obj)
                 for msg in obj.get("greToClientEvent", {}).get("greToClientMessages", []):
                     self._gre(msg)
+            elif self.game is not None and "[Message summarized" in "".join(entry.lines[:1]):
+                self.game.recorder.note("gap")
         elif "ClientToGremessage" in header:
             obj = entry.json()
             if obj:
@@ -260,6 +292,11 @@ class Tracker:
             request = _decode((obj or {}).get("request"))
             if request and "PickInfo" in request:
                 self._bot_pick(request["PickInfo"])
+        elif "==> DeckUpsertDeckV3" in header or "==> EventSetDeckV3" in header:
+            obj = entry.json()
+            request = _decode((obj or {}).get("request"))
+            if request:
+                self._saved_deck(request)
         elif "==> EventJoin" in header:
             obj = entry.json()
             request = _decode((obj or {}).get("request"))
@@ -313,6 +350,22 @@ class Tracker:
         info = _course_deck(course)
         if info["deck_name"] or info["main"]:
             self.courses[event] = info
+
+    def _saved_deck(self, request):
+        summary, deck = request.get("Summary") or {}, request.get("Deck") or {}
+        main = _listed_counts(deck.get("MainDeck"))
+        if not summary.get("DeckId") or not main:
+            return
+        attributes = {a.get("name"): a.get("value") for a in summary.get("Attributes") or []}
+        self.on_deck({
+            "deck_id": summary["DeckId"],
+            "deck_name": summary.get("Name"),
+            "format": attributes.get("Format"),
+            "main": _json_counts(main),
+            "side": _json_counts(_listed_counts(deck.get("Sideboard"))),
+            "time": self.now,
+        })
+        self._changed()
 
     # ---- drafts --------------------------------------------------------
 
@@ -390,7 +443,7 @@ class Tracker:
         # state, so a new match starts from the latest ConnectResp's seat and deck.
         self.match = {"match_id": match_id, "players": [], "event_id": None,
                       "deck_name": None, "deck_id": None, "results": None,
-                      "game_numbers": set(), **self.connect}
+                      "game_numbers": set(), "score": [], "opp_seen": {}, **self.connect}
 
     def _room(self, info):
         config = info.get("gameRoomConfig") or {}
@@ -421,6 +474,11 @@ class Tracker:
                 games = [r for r in self.match["results"] if r.get("scope") == "MatchScope_Game"]
                 if len(games) >= self.game.game_number:
                     self._finish(games[self.game.game_number - 1])
+            for result in self.match["results"]:
+                if result.get("scope") == "MatchScope_Match" and self.match["seat"]:
+                    drawn = result.get("result") == "ResultType_Draw"
+                    self.on_match(self.match["match_id"], None if drawn else
+                                  result.get("winningTeamId") == self.match["seat"])
             self._changed()
 
     # ---- GRE -----------------------------------------------------------
@@ -435,8 +493,14 @@ class Tracker:
             if deck.get("deckCards"):
                 self.connect["deck"] = _deck_counts(deck["deckCards"])
                 self.connect["sideboard"] = _deck_counts(deck.get("sideboardCards") or [])
+                self.connect["registered"] = {"main": self.connect["deck"],
+                                              "side": self.connect["sideboard"]}
             if self.match is not None and self.match["results"] is None:
+                registered = self.match["registered"]
                 self.match.update(self.connect)
+                if self.match["game_numbers"]:
+                    # A reconnect mid-match: the deck may be sideboarded by now.
+                    self.match["registered"] = registered
         elif kind in ("GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"):
             # Queued states are not re-sent later; they carry their own game state ids.
             seats = msg.get("systemSeatIds") or []
@@ -457,6 +521,7 @@ class Tracker:
                 hand = self.game.hand(self.game.seat)
             self.game.mull_hands.append({"hand": hand, "kept": kept})
             self.game.pending_hand = None
+            self.game.recorder.note("keep" if kept else "mulligan", w="me", n=len(hand))
             if not kept:
                 self.game.mulligans += 1
             self._changed()
@@ -480,9 +545,14 @@ class Tracker:
                     # A reconnect replays a game we already finished.
                     if game is not None and game.game_number == number and game.finished:
                         return
-                self.game = Game(info["matchID"], number, self.match["seat"],
-                                 self.match["deck"], self.match["sideboard"])
-                self.game.start = self.now
+                old, self.suspended = self.suspended, None
+                if (old is not None and (old.match_id, old.game_number) == (info["matchID"], number)
+                        and (gs.get("gameStateId") or 0) > max(old.seen_gsids)):
+                    self.game = old  # Arena restarted and rejoined the game it was in
+                else:
+                    self.game = Game(info["matchID"], number, self.match["seat"], self.match["deck"],
+                                     self.match["sideboard"], self.match["registered"])
+                    self.game.start = self.now
                 self.match["game_numbers"].add(number)
                 self._changed()
         game = self.game
@@ -492,6 +562,13 @@ class Tracker:
             game.seat = self.match["seat"]
         if info.get("superFormat"):
             game.super_format = info["superFormat"]
+        if info.get("matchWinCondition"):
+            game.best_of = BEST_OF.get(info["matchWinCondition"])
+        # Results of the match's games so far, oldest first; includes this game once it ends.
+        results = [r for r in info.get("results") or [] if r.get("scope") == "MatchScope_Game"]
+        if results and self.match is not None:
+            self.match["score"] = [None if r.get("result") == "ResultType_Draw"
+                                   else r.get("winningTeamId") == game.seat for r in results]
 
         gsid = gs.get("gameStateId")
         if gsid is not None:
@@ -553,8 +630,11 @@ class Tracker:
                 game.opp_turns += 1
             if not game.started:
                 game.started = True
-                game.on_play = game.active == game.seat
-                game.opening_hand = game.hand(game.seat)
+                if number == 1:
+                    game.on_play = game.active == game.seat
+                    game.opening_hand = game.hand(game.seat)
+                else:
+                    game.partial = True
                 for inst in self._hand_instances(game, game.seat):
                     game.acquired[game.rootof(inst)] = 1
                 for inst, obj in game.objects.items():
@@ -562,6 +642,7 @@ class Tracker:
                         game.opp_seen.setdefault(obj["grp"], 0)
             self._changed()
 
+        fresh = []
         for ann in gs.get("annotations") or []:
             aid = ann.get("id")
             if aid is not None:
@@ -569,6 +650,7 @@ class Tracker:
                     continue
                 game.seen_annotations.add(aid)
                 step["annotations"].append(aid)
+            fresh.append(ann)
             types = ann.get("type") or []
             details = {d.get("key"): (d.get("valueInt32") or d.get("valueString") or [])
                        for d in ann.get("details") or []}
@@ -586,12 +668,15 @@ class Tracker:
 
         step["counts"] = (len(game.played), len(game.drawn), len(game.opp_played))
         game.history.append(step)
+        if not game.finished:
+            frames = len(game.recorder.frames)
+            game.recorder.add(game, gs, fresh)
+            if len(game.recorder.frames) != frames:
+                self._changed()
 
-        if info.get("stage") == "GameStage_GameOver" and not game.finished:
-            for result in info.get("results") or []:
-                if result.get("scope") == "MatchScope_Game":
-                    self._finish(result)
-                    break
+        if (info.get("stage") == "GameStage_GameOver" and not game.finished
+                and len(results) >= game.game_number):
+            self._finish(results[game.game_number - 1])
 
     def _undo(self, game, prev):
         """Arena took back an action (e.g. a spell not yet paid for): forget what
@@ -608,6 +693,7 @@ class Tracker:
                 game.root.pop(inst, None)
         played, drawn, opp_played = game.history[-1]["counts"]
         del game.played[played:], game.drawn[drawn:], game.opp_played[opp_played:]
+        game.recorder.undo(prev)
         self._changed()
 
     def _hand_instances(self, game, seat):
@@ -664,7 +750,13 @@ class Tracker:
         record["opponent"] = opponent
         record["opponent_bot"] = bot
         self.last_game = record
+        if self.match is not None:
+            for grp in game.opp_seen:
+                self.match["opp_seen"].setdefault(grp, game.game_number)
+        game.recorder.finish(game.won, game.reason)
         self.on_game(record)
+        if game.recorder.frames:
+            self.on_replay(record, game.recorder.data())
         self._changed()
 
     # ---- live view -----------------------------------------------------
@@ -672,12 +764,19 @@ class Tracker:
     def live(self):
         game = self.game
         state = {"version": self.version, "detailed_logs": self.detailed_logs,
-                 "rank": self.rank, "game": None, "draft": None, "last_game": self.last_game}
+                 "rank": self.rank, "game": None, "draft": None, "between": None,
+                 "last_game": self.last_game}
         if self.draft and self.draft["pack"] is not None:
             state["draft"] = {k: self.draft[k] for k in
                               ("draft_id", "event", "pack", "pack_number", "pick_number", "picks")}
+        match = self.match or {}
+        if (game is not None and game.finished and match.get("results") is None
+                and (game.best_of or 1) > 1):
+            # Between games of a match: what we need for sideboarding.
+            state["between"] = {"match_id": game.match_id, "game_number": game.game_number,
+                                "score": match.get("score"), "opp_seen": list(match["opp_seen"]),
+                                "opponent": self.last_game["opponent"]}
         if game is not None and not game.finished:
-            match = self.match or {}
             opponent = None
             for player in match.get("players") or []:
                 if player.get("systemSeatId") != game.seat:
@@ -687,6 +786,11 @@ class Tracker:
                 "game_number": game.game_number,
                 "event_id": match.get("event_id"),
                 "deck_name": match.get("deck_name"),
+                "deck_id": match.get("deck_id"),
+                "best_of": game.best_of,
+                "score": match.get("score") or [],
+                "registered": {k: _json_counts(v) for k, v in game.registered.items()},
+                "match_opp_seen": list(match.get("opp_seen") or []),
                 "opponent": opponent,
                 "started": game.started,
                 "on_play": game.on_play,

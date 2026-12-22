@@ -1,6 +1,6 @@
 "use strict";
 
-const state = { live: null, view: "live", param: null, sort: { key: "gih", asc: false } };
+const state = { live: null, view: "live", param: null, sort: { key: "gih", asc: false }, cardMode: "compare" };
 const $ = (sel) => document.querySelector(sel);
 
 // ---------- formatting ----------
@@ -129,9 +129,12 @@ function renderLiveGame(g) {
   <div class="live-head">
     <div>
       <div class="title">vs ${esc(g.opponent || "opponent")}</div>
-      <div class="meta">${esc(g.event || "")} · ${esc(g.deck_name || "deck")} · Game ${g.game_number}</div>
+      <div class="meta">${esc(g.event || "")} · ${esc(g.deck_name || "deck")}${g.version ? ` v${g.version}` : ""} · Game ${g.game_number}${g.best_of > 1 ? ` of ${g.best_of} · ${g.game_number > 1 ? "postboard" : "preboard"}` : ""}</div>
+      ${g.boarded.length ? `<div class="meta">Sideboarded: ${changes(g.boarded)}</div>` : ""}
     </div>
     <div class="chips">
+      <a class="pill link" href="${replayHref(g)}">▶ Live replay</a>
+      ${g.score.length ? `<span class="pill">Match <b class="num">${score(g.score)}</b></span>` : ""}
       <span class="pill"><b>${turnLabel}</b></span>
       ${g.on_play == null ? "" : `<span class="pill">On the <b>${g.on_play ? "play" : "draw"}</b></span>`}
       <span class="pill">Mulligans <b class="num">${g.mulligans}</b> · opp <b class="num">${g.opp_mulligans}</b></span>
@@ -166,6 +169,7 @@ function renderLiveGame(g) {
         <div class="muted" style="margin-top:4px">Library <span class="num">${g.opp_library ?? "?"}</span></div>
       </div>
       <div class="panel"><h2>Opponent's plays</h2>${turnline(g.opp_played, "Nothing yet.")}</div>
+      ${g.match_opp_seen.length ? `<div class="panel"><h2>Seen earlier this match</h2><div style="display:flex;flex-wrap:wrap;gap:4px">${g.match_opp_seen.map((c) => chip(c)).join("")}</div></div>` : ""}
       <div class="panel"><h2>Also seen</h2>${seenOnly.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${seenOnly.map((s) => chip(s.card)).join("")}</div>` : `<div class="faint">Nothing else revealed.</div>`}</div>
     </section>
   </div>`;
@@ -189,6 +193,22 @@ function renderDraft(d) {
   </div>`;
 }
 
+const replayHref = (g) => `#/replay/${encodeURIComponent(g.match_id)}/${g.game_number}`;
+const score = (won) => `${won.filter((w) => w === true).length}–${won.filter((w) => w === false).length}`;
+const changes = (list) => list.map((c) => `<span class="change ${c.n > 0 ? "in" : "out"}">${c.n > 0 ? "+" : "−"}${Math.abs(c.n)} ${esc(c.name)}</span>`).join(" ");
+
+// Between games of a match: what the opponent has shown, for sideboarding.
+function renderBetween(b) {
+  return `
+  <div class="live-head">
+    <div><div class="title">Sideboarding vs ${esc(b.opponent || "opponent")}</div><div class="meta">Match ${score(b.score)} · game ${b.game_number + 1} is next</div></div>
+    <div class="chips"><a class="pill link" href="${replayHref(b)}">▶ Replay game ${b.game_number}</a></div>
+  </div>
+  <section class="panel"><h2>Opponent's cards seen this match · ${b.opp_seen.length}</h2>
+    <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>
+  </section>`;
+}
+
 function renderIdle(live) {
   const last = live.last_game;
   return `
@@ -201,7 +221,7 @@ function renderIdle(live) {
     <section class="tile"><div class="label">Today</div><div class="value num">${tally(live.today)}</div><div class="sub">${live.today && live.today.wr != null ? pct(live.today.wr) + " win rate" : "no games yet"}</div></section>
     <section class="tile"><div class="label">Last game</div>${last ? `
       <div class="value" style="font-size:20px;margin-top:6px">${result(last.won)} vs ${esc(last.opponent || "?")} ${colorPips(last.opp_colors)}</div>
-      <div class="sub">${esc(last.deck)} · ${esc(last.event || "")} · ${last.on_play ? "play" : "draw"} · ${last.turns} turns · ${esc(last.reason)} · ${when(last.end)}</div>` : `<div class="sub">none yet</div>`}
+      <div class="sub">${esc(last.deck)} · ${esc(last.event || "")} · ${last.on_play ? "play" : "draw"} · ${last.turns} turns · ${esc(last.reason)} · ${when(last.end)}${last.replay ? ` · <a href="${replayHref(last)}">▶ Replay</a>` : ""}</div>` : `<div class="sub">none yet</div>`}
     </section>
   </div>`;
 }
@@ -210,6 +230,7 @@ function renderLive() {
   const live = state.live;
   if (!live) return `<div class="big-empty"><div class="title">Connecting…</div></div>`;
   if (live.game) return renderLiveGame(live.game);
+  if (live.between) return renderBetween(live.between);
   if (live.draft) return renderDraft(live.draft);
   return renderIdle(live);
 }
@@ -222,11 +243,12 @@ async function getJSON(url) {
   return res.json();
 }
 
-function tiles(rec) {
+function tiles(rec, deck) {
   const streak = rec.streak ? (rec.streak > 0 ? `W${rec.streak}` : `L${-rec.streak}`) : "—";
   const t = (label, value, sub = "") => `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
   return `<div class="tiles">
     ${t("Win rate", pct(rec.total.wr), `${tally(rec.total)} in ${rec.total.games} games`)}
+    ${deck && deck.post.games ? t("Matches", pct(deck.matches.wr), tally(deck.matches)) + t("Preboard", pct(deck.pre.wr), tally(deck.pre)) + t("Postboard", pct(deck.post.wr), tally(deck.post)) : ""}
     ${t("On the play", pct(rec.play.wr), tally(rec.play))}
     ${t("On the draw", pct(rec.draw.wr), tally(rec.draw))}
     ${t("Streak", streak)}
@@ -294,18 +316,20 @@ function dailyChart(days) {
 }
 
 function gamesTable(games, { deck = true } = {}) {
-  return `<table><thead><tr><th></th><th>When</th>${deck ? "<th>Deck</th>" : ""}<th>Event</th><th>Opponent</th><th></th><th>Play</th><th class="r">Mull</th><th class="r">Turns</th><th>End</th></tr></thead>
+  return `<table><thead><tr><th></th><th>When</th>${deck ? "<th>Deck</th>" : ""}<th>Event</th><th>Opponent</th><th></th><th>Game</th><th>Play</th><th class="r">Mull</th><th class="r">Turns</th><th>End</th><th></th></tr></thead>
   <tbody>${games.map((g) => `<tr${deck ? ` class="click" data-deck="${esc(g.deck_key)}"` : ""}>
     <td>${result(g.won)}</td><td class="muted num">${when(g.start)}</td>
     ${deck ? `<td>${colorPips(g.colors)} ${esc(g.deck)}</td>` : ""}
     <td class="muted">${esc(g.event || "")}</td><td>${esc(g.opponent || "")}${g.opponent_bot ? ` <span class="tag">bot</span>` : ""}</td><td>${colorPips(g.opp_colors)}</td>
+    <td class="muted">${g.best_of > 1 ? `G${g.game_number} ${g.game_number > 1 ? "post" : "pre"}` : ""}</td>
     <td class="muted">${g.on_play == null ? "" : g.on_play ? "play" : "draw"}</td>
     <td class="r num">${g.mulligans}${g.opp_mulligans ? `<span class="n">/${g.opp_mulligans}</span>` : ""}</td>
-    <td class="r num">${g.turns ?? ""}</td><td class="muted">${esc(g.reason)}</td></tr>`).join("") || `<tr><td colspan="10" class="faint">No games yet.</td></tr>`}</tbody></table>`;
+    <td class="r num">${g.turns ?? ""}</td><td class="muted">${esc(g.reason)}</td>
+    <td>${g.replay ? `<a class="pill link" href="${replayHref(g)}">▶ Replay</a>` : ""}</td></tr>`).join("") || `<tr><td colspan="12" class="faint">No games yet.</td></tr>`}</tbody></table>`;
 }
 
 function bindDeckRows(root) {
-  root.querySelectorAll("tr[data-deck]").forEach((tr) => tr.addEventListener("click", () => { location.hash = "#/decks/" + encodeURIComponent(tr.dataset.deck); }));
+  root.querySelectorAll("tr[data-deck]").forEach((tr) => tr.addEventListener("click", (ev) => { if (!ev.target.closest("a")) location.hash = "#/decks/" + encodeURIComponent(tr.dataset.deck); }));
 }
 
 async function renderOverview(root) {
@@ -342,8 +366,44 @@ const CARD_COLS = [
   { key: "avg_turns_held", label: "Held", get: (c) => c.avg_turns_held, fmt: (c) => c.avg_turns_held ?? "—", r: true, title: "Average turns held before playing" },
 ];
 
-function cardTable(cards) {
-  const col = CARD_COLS.find((c) => c.key === state.sort.key) || CARD_COLS[5];
+// Pre- and postboard side by side; "In" and "Out" count the postboard games it was sided in or out.
+const COMPARE_COLS = [
+  { key: "name", label: "Card", get: (c) => c.name, str: true },
+  { key: "main", label: "Main", get: (c) => c.main, r: true, title: "Copies in this version's main deck" },
+  { key: "side", label: "Side", get: (c) => c.side, r: true, title: "Copies in this version's sideboard" },
+  { key: "in", label: "In", get: (c) => c.in, r: true, title: "Postboard games where copies were sided in" },
+  { key: "out", label: "Out", get: (c) => c.out, r: true, title: "Postboard games where copies were sided out" },
+  ...[["pre", "Pre"], ["post", "Post"]].flatMap(([k, label]) => [
+    { key: k + "_gp", label: label + " GP WR", get: (c) => c[k]?.gp.wr, wr: (c) => c[k]?.gp, title: "Games with the card in the deck" },
+    { key: k + "_oh", label: label + " OH WR", get: (c) => c[k]?.oh.wr, wr: (c) => c[k]?.oh, title: "In the kept opening hand" },
+    { key: k + "_gih", label: label + " GIH WR", get: (c) => c[k]?.gih.wr, wr: (c) => c[k]?.gih, title: "Opening hand or drawn" },
+  ]),
+];
+
+const CARD_MODES = [["compare", "Pre vs post"], ["pre", "Preboard"], ["post", "Postboard"], ["all", "All games"]];
+
+// Every card of the 75, played or not, with its pre- and postboard rows.
+function compareRows(d) {
+  const rows = new Map();
+  const row = (id, card) => {
+    if (!rows.has(id)) rows.set(id, { name: card.name, mana: card.mana, land: card.land, main: 0, side: 0, in: d.boarding[id]?.in ?? 0, out: d.boarding[id]?.out ?? 0 });
+    return rows.get(id);
+  };
+  for (const part of ["main", "side"]) for (const c of d.list[part]) row(c.id, c)[part] = c.n;
+  for (const k of ["pre", "post"]) for (const c of d.cards[k]) row(c.grp, c)[k] = c;
+  return [...rows.values()];
+}
+
+function cardPanel(d) {
+  const compare = state.cardMode === "compare";
+  const tabs = CARD_MODES.map(([k, label]) => `<button data-mode="${k}" class="${state.cardMode === k ? "active" : ""}">${label}</button>`).join("");
+  return `<div class="tabs">${tabs}</div>
+    <div class="muted" style="margin:0 0 10px;font-size:12px">Small numbers are game counts. ${compare ? "In and Out count the postboard games it was sided in or out." : "Turn and Held count your own turns."}</div>
+    <div class="wide">${compare ? cardTable(compareRows(d), COMPARE_COLS, "pre_gih") : cardTable(d.cards[state.cardMode], CARD_COLS, "gih")}</div>`;
+}
+
+function cardTable(cards, cols, fallback) {
+  const col = cols.find((c) => c.key === state.sort.key) || cols.find((c) => c.key === fallback);
   const dir = state.sort.asc ? 1 : -1;
   const sorted = [...cards].sort((a, b) => {
     const x = col.get(a), y = col.get(b);
@@ -352,9 +412,9 @@ function cardTable(cards) {
     if (y == null) return -1;
     return col.str ? dir * String(x).localeCompare(String(y)) : dir * (x - y);
   });
-  return `<table class="cards-table"><thead><tr><th></th>${CARD_COLS.map((c) =>
-    `<th class="sortable${c.r ? " r" : ""}${c.key === state.sort.key ? " sorted" + (state.sort.asc ? " asc" : "") : ""}" data-key="${c.key}" title="${esc(c.title || "")}">${c.label}</th>`).join("")}</tr></thead>
-    <tbody>${sorted.map((c) => `<tr><td style="width:84px">${mana(c.mana)}</td>${CARD_COLS.map((col) => {
+  return `<table class="cards-table"><thead><tr><th></th>${cols.map((c) =>
+    `<th class="sortable${c.r ? " r" : ""}${c === col ? " sorted" + (state.sort.asc ? " asc" : "") : ""}" data-key="${c.key}" title="${esc(c.title || "")}">${c.label}</th>`).join("")}</tr></thead>
+    <tbody>${sorted.map((c) => `<tr><td style="width:84px">${mana(c.mana)}</td>${cols.map((col) => {
       if (col.key === "name") return `<td>${esc(c.name)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
       if (col.wr) return `<td>${wrCell(col.wr(c))}</td>`;
       if (col.fmt) return `<td class="r num">${col.fmt(c)}</td>`;
@@ -362,34 +422,58 @@ function cardTable(cards) {
     }).join("")}</tr>`).join("")}</tbody></table>`;
 }
 
-async function renderDecks(root, key) {
+function versionsPanel(d) {
+  const href = (id) => `#/decks/${encodeURIComponent(d.key)}${id ? "/" + id : ""}`;
+  const row = (v, label, id) => `<tr class="click${(d.version || null) === (id || null) ? " on" : ""}" data-href="${href(id)}">
+      <td><b>${label}</b>${v.current ? ` <span class="tag">current</span>` : ""}</td>
+      <td class="muted">${v.first_played ? when(v.first_played) : id ? "not played" : ""}</td>
+      <td class="r num">${tally(v.matches)}</td><td class="r num">${tally(v.total)}</td><td>${wrCell(v.pre)}</td><td>${wrCell(v.post)}</td>
+      <td class="changes">${v.changes ? changes(v.changes.main) + (v.changes.side.length ? ` <span class="faint">side</span> ${changes(v.changes.side)}` : "") : ""}</td></tr>`;
+  const all = { total: d.all.total, pre: d.all.pre, post: d.all.post, matches: d.all.matches };
+  return `<section class="panel"><h2>Versions</h2><table>
+    <thead><tr><th>Version</th><th>First played</th><th class="r">Matches</th><th class="r">Games</th><th>Preboard</th><th>Postboard</th><th>Changes</th></tr></thead>
+    <tbody>${row(all, "All versions", null)}${[...d.versions].reverse().map((v) => row(v, "v" + v.number, v.id)).join("")}</tbody></table></section>`;
+}
+
+function listPanel(d) {
+  const shown = d.versions.find((v) => v.id === d.version) || d.versions.find((v) => v.current);
+  const count = (cards) => cards.reduce((s, c) => s + c.n, 0);
+  const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${esc(c.name)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
+  return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", d.list.main)}${d.list.side.length ? part("Sideboard", d.list.side) : ""}</div></section>`;
+}
+
+async function renderDecks(root, key, version) {
   const s = await getJSON("/api/summary");
   if (!key && s.decks.length) key = s.decks[0].key;
   const list = `<section class="panel decklist"><h2>Decks</h2>${s.decks.map((d) =>
-    `<a href="#/decks/${encodeURIComponent(d.key)}" class="${d.key === key ? "active" : ""}"><span><span class="dn">${esc(d.name)}</span><br><span class="faint" style="font-size:12px">${colorPips(d.colors)} ${esc(d.event || "")}</span></span><span class="num muted">${tally(d)}</span></a>`).join("") || `<div class="faint">No decks yet.</div>`}</section>`;
+    `<a href="#/decks/${encodeURIComponent(d.key)}" class="${d.key === key ? "active" : ""}"><span><span class="dn">${esc(d.name)}</span>${d.versions > 1 ? ` <span class="tag">v${d.versions}</span>` : ""}<br><span class="faint" style="font-size:12px">${colorPips(d.colors)} ${esc(d.event || "")}</span></span><span class="num muted">${tally(d)}</span></a>`).join("") || `<div class="faint">No decks yet.</div>`}</section>`;
   if (!key) { root.innerHTML = `<div class="grid cols-side">${list}<div></div></div>`; return; }
-  const d = await getJSON("/api/deck?key=" + encodeURIComponent(key));
+  const d = await getJSON("/api/deck?key=" + encodeURIComponent(key) + (version ? "&version=" + encodeURIComponent(version) : ""));
   const rec = d.record;
   root.innerHTML = `<div class="grid cols-side">${list}<div class="stack">
     <div class="live-head"><div><div class="title">${esc(d.name)} ${colorPips(d.colors)}</div><div class="meta">${esc(d.event || "")}</div></div></div>
-    ${tiles(rec)}
+    ${versionsPanel(d)}
+    ${tiles(rec, d)}
+    <section class="panel"><h2>Cards</h2><div id="cards">${cardPanel(d)}</div></section>
+    ${listPanel(d)}
     <div class="grid cols-2">
       ${splitTable("By mulligans", Object.entries(rec.mulligans).map(([k, v]) => ({ k, ...v })), ["Mulligans", (r) => r.k])}
       ${splitTable("By opponent colors", topColors(rec.opp_colors), ["Opponent", colorLabel])}
     </div>
-    <section class="panel"><h2>Cards</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">Small numbers are game counts. Turn and Held count your own turns.</div>${cardTable(d.cards)}</section>
     <section class="panel"><h2>Games</h2>${gamesTable(d.games, { deck: false })}</section>
   </div></div>`;
-  bindSort(root, d.cards);
+  root.querySelectorAll("tr[data-href]").forEach((tr) => tr.addEventListener("click", () => { location.hash = tr.dataset.href; }));
+  bindCards(root.querySelector("#cards"), d);
 }
 
-function bindSort(root, cards) {
-  root.querySelectorAll("th.sortable").forEach((th) => th.addEventListener("click", () => {
+function bindCards(panel, d) {
+  const redraw = () => { panel.innerHTML = cardPanel(d); bindCards(panel, d); };
+  panel.querySelectorAll("th.sortable").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.key;
     state.sort = { key: k, asc: state.sort.key === k ? !state.sort.asc : k === "name" };
-    root.querySelector(".cards-table").outerHTML = cardTable(cards);
-    bindSort(root, cards);
+    redraw();
   }));
+  panel.querySelectorAll("button[data-mode]").forEach((b) => b.addEventListener("click", () => { state.cardMode = b.dataset.mode; redraw(); }));
 }
 
 async function renderDrafts(root) {
@@ -417,18 +501,21 @@ async function render() {
   try {
     if (state.view === "live") root.innerHTML = renderLive();
     else if (state.view === "overview") await renderOverview(root);
-    else if (state.view === "decks") await renderDecks(root, state.param);
+    else if (state.view === "decks") await renderDecks(root, state.param, state.param2);
     else if (state.view === "drafts") await renderDrafts(root);
     else if (state.view === "games") await renderGames(root);
+    else if (state.view === "replay") await renderReplay(root, state.param, state.param2);
   } catch (err) {
     root.innerHTML = `<div class="notice">Couldn't load this view: ${esc(err.message)}</div>`;
   }
 }
 
 function route() {
-  const [, view, param] = (location.hash || "#/live").split("/");
+  const [, view, param, param2] = (location.hash || "#/live").split("/");
   state.view = view || "live";
   state.param = param ? decodeURIComponent(param) : null;
+  state.param2 = param2 ? decodeURIComponent(param2) : null;
+  if (state.view !== "replay") closeReplay();
   render();
 }
 
@@ -440,11 +527,12 @@ function connect() {
     const prev = state.live;
     state.live = JSON.parse(ev.data);
     const started = state.live.game && !(prev && prev.game);
-    if (started && state.view !== "live") { location.hash = "#/live"; return; }
+    if (started && state.view !== "live" && state.view !== "replay") { location.hash = "#/live"; return; }
     renderHeader();
     if (state.view === "live") $("#view").innerHTML = renderLive();
   });
-  es.addEventListener("stats", () => { if (state.view !== "live") render(); });
+  es.addEventListener("stats", () => { if (state.view !== "live" && state.view !== "replay") render(); });
+  es.addEventListener("replay", (ev) => replayGrew(JSON.parse(ev.data)));
   es.onerror = () => {
     const conn = $("#conn");
     conn.querySelector(".dot").className = "dot bad";
@@ -452,5 +540,5 @@ function connect() {
   };
 }
 
-route();
-connect();
+// Started once replay.js, which this file's routes use, has loaded too.
+window.addEventListener("DOMContentLoaded", () => { route(); connect(); });

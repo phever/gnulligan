@@ -42,9 +42,14 @@ class FakeLog:
         self.lines.append(HEAD + "Match to %s: MatchGameRoomStateChangedEvent\n" % USER)
         self.lines.append(json.dumps({"timestamp": str(self.ts), "matchGameRoomStateChangedEvent": {"gameRoomInfo": info}}) + "\n")
 
-    def connect(self, deck):
+    def connect(self, deck, sideboard=()):
         self._gre([{"type": "GREMessageType_ConnectResp", "systemSeatIds": [1],
-                    "connectResp": {"deckMessage": {"deckCards": deck, "sideboardCards": []}}}])
+                    "connectResp": {"deckMessage": {"deckCards": deck, "sideboardCards": list(sideboard)}}}])
+
+    def submit_deck(self, deck, sideboard):
+        self.lines.append(HEAD + "%s to Match: ClientToGremessage\n" % USER)
+        self.lines.append(json.dumps({"payload": {"type": "ClientMessageType_SubmitDeckResp", "submitDeckResp": {
+            "deck": {"deckCards": deck, "sideboardCards": sideboard}}}}) + "\n")
 
     def state(self, game_info=None, turn=None, zones=None, objects=None, annotations=None,
               players=None, deleted=None, queued=False, gsid=None, undo_to=None):

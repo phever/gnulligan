@@ -30,12 +30,23 @@ from `Player-prev.log` and `Player.log`, then follows the live log. Games and pi
 (`--db` to change); `--log-dir` points at the log folder if it is not found in
 your Steam libraries. Run the tests with `python3 -m unittest`.
 
+What it keeps, all without any setup:
+
+- **Decks and versions.** A deck is saved when you save it in Arena's deck builder or queue
+  with it. Each different 75 you play is a version (v1, v2, …) with its own record and a list
+  of what changed; going back to an old list goes back to that version. Other printings of
+  a card don't make a new version, and neither does sideboarding.
+- **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card
+  of the 75 has both, plus how often it was sided in and out.
+- **Replays.** Every game can be stepped through on the Replay page, including the one being
+  played: it follows the game live, and you can go back and return to the live position.
+  Keys: ←/→ step, ↑/↓ turn, space plays. A replay shows only what Arena showed you.
+
 ## Planned
 
 | Area | What it does |
 | --- | --- |
 | Draft | Ratings for each card in the current pack (GIH WR, ALSA, ATA and the rest), your picks so far, which colors look open. New sets only after 17Lands' embargo period |
-| Constructed | Deck tracker: cards left in your library, draw odds, the opponent's cards seen |
 | Stats | From your own games: opening-hand win rate, kept %, win rate when drawn and when played, average turn played, on the play vs on the draw |
 | Platform | Linux and Wayland only. Reads Arena's `Player.log`; finds it in any Steam library |
 

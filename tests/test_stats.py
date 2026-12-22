@@ -2,7 +2,7 @@ import unittest
 
 from gnulligan import cards, stats
 
-A, B, LAND = 1, 2, 3
+A, B, LAND, A_ALT = 1, 2, 3, 4  # A_ALT: another printing of A
 
 
 class FakeDB(cards.CardDB):
@@ -12,6 +12,8 @@ class FakeDB(cards.CardDB):
                 "types": ["Creature"], "land": False, "token": False},
             B: {"id": B, "name": "B", "set": "", "rarity": "", "colors": "R", "mana": ["R"], "mv": 1,
                 "types": ["Instant"], "land": False, "token": False},
+            A_ALT: {"id": A_ALT, "name": "A", "set": "ALT", "rarity": "", "colors": "G", "mana": ["G"], "mv": 1,
+                    "types": ["Creature"], "land": False, "token": False},
             LAND: {"id": LAND, "name": "L", "set": "", "rarity": "", "colors": "", "mana": [], "mv": 0,
                    "types": ["Land"], "land": True, "token": False},
         }
@@ -73,6 +75,69 @@ class CardStatsTest(unittest.TestCase):
     def test_draws_are_neither_wins_nor_losses(self):
         rec = stats.record([game(None), game(True)], self.db)
         self.assertEqual(rec["total"], {"games": 2, "wins": 1, "losses": 0, "wr": 1.0})
+
+
+def bo3(match_id, wins, main, side=None, boarded=None, start=0.0):
+    """A best-of-three's games; games after the first use ``boarded`` as their deck."""
+    side = side or {}
+    return [{**game(won), "match_id": match_id, "game_number": i + 1, "best_of": 3, "start": start + i,
+             "deck": {str(k): v for k, v in (main if i == 0 else boarded or main).items()},
+             "registered": {"main": {str(k): v for k, v in main.items()},
+                            "side": {str(k): v for k, v in side.items()}}}
+            for i, won in enumerate(wins)]
+
+
+class VersionTest(unittest.TestCase):
+    def setUp(self):
+        self.db = FakeDB()
+
+    def saved(self, main, side=None):
+        return {"deck_id": "d", "deck_name": "Deck", "format": "Standard", "time": 9.0,
+                "main": {str(k): v for k, v in main.items()}, "side": {str(k): v for k, v in (side or {}).items()}}
+
+    def test_edits_make_versions_and_sideboarding_does_not(self):
+        games = (bo3("m1", [True, False, True], {A: 2, LAND: 3}, {B: 1}, {A: 1, B: 1, LAND: 3}, 1)
+                 + bo3("m2", [False, False], {A: 3, LAND: 2}, {B: 1}, start=10)
+                 + bo3("m3", [True, True], {A: 2, LAND: 3}, {B: 1}, start=20))
+        versions = stats.deck_versions(games, None, self.db)
+        self.assertEqual([(v["number"], len(v["games"]), v["current"]) for v in versions],
+                         [(1, 5, True), (2, 2, False)], "going back to the old list is v1 again")
+
+    def test_another_printing_is_the_same_version(self):
+        games = bo3("m1", [True, True], {A: 2}) + bo3("m2", [True, True], {A: 1, A_ALT: 1}, start=10)
+        self.assertEqual(len(stats.deck_versions(games, None, self.db)), 1)
+
+    def test_saved_edit_shows_before_it_is_played(self):
+        games = bo3("m1", [True, True], {A: 2})
+        versions = stats.deck_versions(games, self.saved({A: 1, B: 1}), self.db)
+        self.assertEqual([(v["number"], len(v["games"]), v["current"]) for v in versions],
+                         [(1, 2, False), (2, 0, True)])
+        self.assertEqual(stats.list_changes(versions[0]["main"], versions[1]["main"], self.db),
+                         [{"name": "B", "n": 1}, {"name": "A", "n": -1}])
+
+    def test_deck_page_splits_pre_and_postboard(self):
+        games = bo3("m1", [True, False, False], {A: 2, LAND: 3}, {B: 1}, {A: 1, B: 1, LAND: 3})
+        text = cards.ClientText()
+        d = stats.deck_detail(games, "d", self.db, text, {}, {"m1": False})
+        self.assertEqual((d["pre"]["wins"], d["pre"]["losses"]), (1, 0))
+        self.assertEqual((d["post"]["wins"], d["post"]["losses"]), (0, 2))
+        self.assertEqual((d["matches"]["wins"], d["matches"]["losses"]), (0, 1))
+        self.assertEqual({c["grp"]: c["gp"]["games"] for c in d["cards"]["pre"]}, {A: 1, LAND: 1})
+        self.assertEqual({c["grp"]: c["gp"]["games"] for c in d["cards"]["post"]}, {A: 2, B: 2, LAND: 2})
+        self.assertEqual(d["boarding"], {A: {"in": 0, "out": 2}, B: {"in": 2, "out": 0}})
+
+    def test_unfinished_match_does_not_count(self):
+        games = bo3("m1", [True], {A: 2}) + bo3("m2", [True, True], {A: 2}, start=10)
+        self.assertEqual(stats.match_tally(games, {}).json()["games"], 1)
+
+    def test_saved_deck_without_games(self):
+        d = stats.deck_detail([], "d", self.db, cards.ClientText(), {"d": self.saved({A: 2})}, {})
+        self.assertEqual((d["name"], len(d["versions"]), d["games"]), ("Deck", 1, []))
+
+    def test_card_stats_join_printings(self):
+        g = {**game(True, oh=[A_ALT]), "deck": {str(A): 1, str(A_ALT): 1}}
+        rows = stats.card_stats([g], self.db)
+        self.assertEqual([(r["name"], r["copies"], r["oh"]["games"]) for r in rows], [("A", 2, 1)])
 
 
 class DailyTest(unittest.TestCase):
