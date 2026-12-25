@@ -102,6 +102,7 @@ class LiveTest(unittest.TestCase):
         self.assertIsNone(live["game"])
         self.assertEqual((live["between"]["game_number"], live["between"]["score"]), (1, [True]))
         self.assertIn(OPP_SPELL, live["between"]["opp_seen"])
+        self.assertEqual(live["between"]["format"], "Constructed")
 
 
 if __name__ == "__main__":

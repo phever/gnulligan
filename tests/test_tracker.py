@@ -150,6 +150,7 @@ class TrackerTest(unittest.TestCase):
         live = t.live()["game"]
         self.assertEqual(live["library"], 2)
         self.assertEqual(live["life"], {"me": 20, "opp": 20})
+        self.assertEqual(live["format"], "Constructed")
 
     def test_queued_state_counts(self):
         _, games = run(game_log(queue_draw=True))

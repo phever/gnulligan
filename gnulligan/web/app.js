@@ -59,6 +59,23 @@ function chip(card, extra = "") {
   return `<span class="card-chip${card.land ? " land" : ""}" title="${esc(card.types.join(" "))}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
 }
 
+// Links that search published decklists for a constructed opponent's name. Plain links, so
+// the name is only sent to a site when one is clicked.
+function deckSearch(g) {
+  if (g.format !== "Constructed" || !g.opponent || g.opponent_bot) return "";
+  const day = (d) => [d.getMonth() + 1, d.getDate(), d.getFullYear()].map((n) => String(n).padStart(2, "0")).join("/");
+  const now = new Date(), from = new Date(now);
+  from.setFullYear(now.getFullYear() - 2);
+  // MTGGoldfish finds nothing unless the deck types and a date range are given.
+  const goldfish = "https://www.mtggoldfish.com/deck_searches/create?" + new URLSearchParams([
+    ["search_mode", "simple"], ["deck_search[player]", g.opponent],
+    ["deck_search[date_range]", `${day(from)} - ${day(now)}`],
+    ["deck_search[types][]", "tournament"], ["deck_search[types][]", "user"]]);
+  const top8 = "https://www.mtgtop8.com/search?" + new URLSearchParams({ player: g.opponent });
+  return [["MTGGoldfish", goldfish], ["MTGTop8", top8]].map(([site, url]) =>
+    `<a class="pill link" href="${esc(url)}" target="_blank" rel="noreferrer" title="Search ${site} for decklists by ${esc(g.opponent)}">Decklists: ${site} ↗</a>`).join(" ");
+}
+
 function tally(t) {
   if (!t || !t.games) return "0–0";
   return `${t.wins}–${t.losses}`;
@@ -167,6 +184,7 @@ function renderLiveGame(g) {
           <div style="font-size:18px;font-weight:600">${esc(g.opponent || "Opponent")}</div>${colorPips(g.opp_colors)}
         </div>
         <div class="muted" style="margin-top:4px">Library <span class="num">${g.opp_library ?? "?"}</span></div>
+        <div class="chips" style="margin-top:8px">${deckSearch(g)}</div>
       </div>
       <div class="panel"><h2>Opponent's plays</h2>${turnline(g.opp_played, "Nothing yet.")}</div>
       ${g.match_opp_seen.length ? `<div class="panel"><h2>Seen earlier this match</h2><div style="display:flex;flex-wrap:wrap;gap:4px">${g.match_opp_seen.map((c) => chip(c)).join("")}</div></div>` : ""}
@@ -202,7 +220,7 @@ function renderBetween(b) {
   return `
   <div class="live-head">
     <div><div class="title">Sideboarding vs ${esc(b.opponent || "opponent")}</div><div class="meta">Match ${score(b.score)} · game ${b.game_number + 1} is next</div></div>
-    <div class="chips"><a class="pill link" href="${replayHref(b)}">▶ Replay game ${b.game_number}</a></div>
+    <div class="chips">${deckSearch(b)}<a class="pill link" href="${replayHref(b)}">▶ Replay game ${b.game_number}</a></div>
   </div>
   <section class="panel"><h2>Opponent's cards seen this match · ${b.opp_seen.length}</h2>
     <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>

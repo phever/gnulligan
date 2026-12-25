@@ -775,12 +775,14 @@ class Tracker:
             # Between games of a match: what we need for sideboarding.
             state["between"] = {"match_id": game.match_id, "game_number": game.game_number,
                                 "score": match.get("score"), "opp_seen": list(match["opp_seen"]),
-                                "opponent": self.last_game["opponent"]}
+                                "opponent": self.last_game["opponent"],
+                                "opponent_bot": self.last_game["opponent_bot"],
+                                "format": (game.super_format or "").replace("SuperFormat_", "")}
         if game is not None and not game.finished:
-            opponent = None
+            opponent, bot = None, False
             for player in match.get("players") or []:
                 if player.get("systemSeatId") != game.seat:
-                    opponent = player.get("playerName")
+                    opponent, bot = player.get("playerName"), bool(player.get("isBotPlayer"))
             state["game"] = {
                 "match_id": game.match_id,
                 "game_number": game.game_number,
@@ -792,6 +794,8 @@ class Tracker:
                 "registered": {k: _json_counts(v) for k, v in game.registered.items()},
                 "match_opp_seen": list(match.get("opp_seen") or []),
                 "opponent": opponent,
+                "opponent_bot": bot,
+                "format": (game.super_format or "").replace("SuperFormat_", ""),
                 "started": game.started,
                 "on_play": game.on_play,
                 "turn": game.turn,
