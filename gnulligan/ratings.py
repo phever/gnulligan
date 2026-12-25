@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 import urllib.request
 import zlib
 from array import array
@@ -147,7 +148,9 @@ def read(path, parse, prefix, share=100):
 
 
 def _norm(name):
-    return name.lower().split(" // ")[0]
+    # Arena's database writes some names without their accents: Lorien, Khazad-dum.
+    plain = "".join(c for c in unicodedata.normalize("NFD", name) if not unicodedata.combining(c))
+    return plain.lower().split(" // ")[0]
 
 
 def _add(a, b):

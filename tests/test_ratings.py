@@ -135,6 +135,9 @@ class CardPageTest(unittest.TestCase):
         self.assertEqual(r.info["imported"]["cards"], 1)
         self.assertAlmostEqual(r.info["imported"]["gap"], 0.02)
 
+    def test_names_match_without_accents(self):
+        self.assertEqual(ratings._norm("Troll of Khazad-dûm"), ratings._norm("Troll of Khazad-dum"))
+
     def test_empty_cells(self):
         row = "Odd,,C,5,9.00,1,8.00,3,,,0,,0,,0,,3,,\n"
         self.assertEqual(ratings.read_card_page(self.HEADER + row)["Odd"]["gih"], [0, 0])
