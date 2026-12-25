@@ -37,7 +37,8 @@ ahead of time. New sets get data about two weeks after release.
 
 When a cube has changed since that data came out, press Refresh card data from
 17Lands on a draft's page to rate the newer cards. Each press makes one request to 17Lands, and
-none is made otherwise. Or export the CSV on their card data page yourself and use Import CSV. Run the tests with `python3 -m unittest`.
+none is made otherwise. The time period menu shows their numbers for a period, such as the last
+week, once you have refreshed it. Or export the CSV on their card data page yourself and use Import CSV. Run the tests with `python3 -m unittest`.
 
 What it keeps, all without any setup:
 

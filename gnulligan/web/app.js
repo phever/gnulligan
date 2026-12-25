@@ -201,8 +201,7 @@ const players = (i) => (i.level ? `${pct(i.level, 0)}+ players` : "players");
 function cardPage(i) {
   const [set, kind] = i.key.split("/");
   return "https://www.17lands.com/card_data?" + new URLSearchParams({ expansion: set === "Powered Cube" ? "Cube - Powered" : set, format: kind + "Draft",
-    // A cube changes between its runs, so leave out the earlier ones.
-    ...(set.includes("Cube") ? { time_period: "LATEST_EVENT" } : {}) });
+    time_period: i.period || (set.includes("Cube") ? "LATEST_EVENT" : "ALL_TIME") });
 }
 
 // One request to 17Lands per press.
@@ -239,11 +238,30 @@ window.addEventListener("click", (ev) => {
   input.click();
 });
 
-const credit = (i) => `<div class="credit"><div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}. ${i.imported
-    ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a>, imported ${esc(i.imported.date)}. Their win rates count all players${Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : ""}.`
-    : `Cards added since show "no data"; 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a> can fill them in.`}
-    ${refreshButton(i)} <button class="pill link" data-import="${esc(i.key)}">Import CSV</button></div>
+const periodName = (p) => p.toLowerCase().split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+const pageLink = (i, text) => `<a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">${text}</a>`;
+
+// What the numbers are, then what can be done about them.
+function credit(i) {
+  const chosen = i.periods.find((p) => p.name === i.period);
+  const publicData = `<a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}`;
+  const gap = i.imported && Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : "";
+  const about = i.shown
+    ? `Win rates and pick timing are from 17Lands' ${pageLink(i, "card data page")} for ${esc(periodName(i.period))}, as of ${esc(chosen.date)}, and count all players. The rest uses ${publicData}. "Would take" follows the player win rate and is nudged by the newer numbers.`
+    : `Card data from ${publicData}. ${i.imported
+      ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' ${pageLink(i, "card data page")}, as of ${esc(i.imported.date)}. Their win rates count all players${gap}.`
+      : `Cards added since show "no data"; 17Lands' ${pageLink(i, "card data page")} can fill them in.`}`;
+  return `<div class="credit"><div class="note">${about}${chosen && !i.shown ? ` <b>There is no card data for ${esc(periodName(i.period))} yet. Press Refresh to get it.</b>` : ""}</div>
+  <div class="credit-actions">${refreshButton(i)}<button class="pill link" data-import="${esc(i.key)}" title="Add a CSV you exported on 17Lands' card data page, as the time period chosen here">Import CSV</button></div>
+  <label class="level" title="17Lands' own time periods. Those with a date have been downloaded."><span class="muted">Time period</span>
+    <select data-period>${[{ name: "" }, ...i.periods].map((p) => `<option value="${p.name}"${p.name === (i.period || "") ? " selected" : ""}>${p.name ? periodName(p.name) + (p.date ? ` (${esc(p.date)})` : "") : "Public data"}</option>`).join("")}</select></label>
   ${levelSlider(i)}</div>`;
+}
+
+window.addEventListener("change", (ev) => {
+  if (!ev.target.matches?.("[data-period]")) return;
+  fetch("/api/period" + (ev.target.value ? "?name=" + ev.target.value : ""), { method: "POST" });
+});
 
 const levelText = (l) => `<b>${l.min ? `${pct(l.min, 0)} or more` : "all players"}</b> <span class="n">${l.drafts.toLocaleString()} drafts</span>`;
 function levelSlider(i) {
@@ -379,7 +397,7 @@ function renderDraft(d) {
 function youVsEveryone(c) {
   if (!c.cards.length) return "";
   const about = { early: "2+ picks earlier than most", usual: "About when most do", late: "2+ picks later than most" };
-  return `<div class="panel"><h2>You vs. ${c.info.level ? players(c.info) : "everyone"} · ${esc(c.info.set)} · ${c.drafts} drafts</h2>${credit(c.info)}
+  return `<div class="panel"><h2>You vs. ${c.info.level && !c.info.shown ? players(c.info) : "everyone"} · ${esc(c.info.set)} · ${c.drafts} drafts</h2>${credit(c.info)}
     <table><thead><tr><th>You took it</th><th class="r">Picks</th><th class="r">Your win rate with it in hand</th><th class="r">Theirs, same cards</th></tr></thead>
     <tbody>${Object.entries(c.groups).map(([k, g]) => `<tr><td>${about[k]}</td><td class="r num">${g.picks}</td><td class="r num">${pct(g.wr)} <span class="n">${g.games}</span></td><td class="r num">${pct(g.usual)}</td></tr>`).join("")}</tbody></table>
     <div class="note" style="margin-top:8px">The small numbers count each card seen in each game, so one game counts several times.</div>

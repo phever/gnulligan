@@ -9,6 +9,7 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  POST /api/period?name= show 17Lands' card data for a time period; without a name, the public data
   POST /api/refresh?set= get a set's current card data from 17Lands (one request) and add it
   POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
   POST /api/level?min=   count only 17Lands players with at least this win rate
@@ -57,7 +58,8 @@ class App:
         self.text = cards.ClientText(client_text_path)
         self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
-        self.refreshed = {}  # the same -> when its card data was last asked for
+        self.refreshed = {}  # (the same, time period) -> when its card data was last asked for
+        self.period = self.store.get_meta("card_period")  # one of ratings.PERIODS, or None: public data
         self.level = self.store.get_meta("player_level")
         if self.level is None:
             self.level = ratings.DEFAULT_LEVEL
@@ -94,11 +96,14 @@ class App:
     def ratings_for(self, event):
         key = ratings.dataset_of(event)
         if key and key not in self.ratings:
-            loaded = ratings.load(event, self.db)
-            if loaded:
-                loaded.set_level(self.level)
-            self.ratings[key] = loaded
+            self._load_ratings(key)
         return self.ratings.get(key)
+
+    def _load_ratings(self, key):
+        loaded = ratings.load(key, self.db, self.period)
+        if loaded:
+            loaded.set_level(self.level)
+        self.ratings[key] = loaded
 
     def fetch_ratings(self, event):
         """Get or refresh a set's ratings in the background, once per run, when it is drafted.
@@ -122,19 +127,27 @@ class App:
         rated = self.ratings.get(key)
         if rated is None:
             raise ValueError("There are no ratings for this set yet.")
-        ratings.import_card_page(rated, text)
-        self.ratings.pop(key, None)
+        ratings.import_card_page(rated, text, self.period or ratings.usual_period(key))
+        self._load_ratings(key)
         self.stats_version += 1
 
     def refresh_card_page(self, key):
         """Get a set's current card data from 17Lands: one request each time the user asks."""
-        if key not in self.ratings:
+        if self.ratings.get(key) is None:
             raise ValueError("There are no ratings for this set yet.")
-        wait = self.refreshed.get(key, -math.inf) + REFRESH_EVERY - time.monotonic()
+        period = self.period or ratings.usual_period(key)
+        wait = self.refreshed.get((key, period), -math.inf) + REFRESH_EVERY - time.monotonic()
         if wait > 0:
             raise ValueError("17Lands was asked for this a moment ago. Try again in %d minutes." % math.ceil(wait / 60))
-        self.refreshed[key] = time.monotonic()
-        self.import_card_page(key, ratings.fetch_card_page(key))
+        self.refreshed[key, period] = time.monotonic()
+        self.import_card_page(key, ratings.fetch_card_page(key, period))
+
+    def set_period(self, period):
+        self.period = period
+        self.store.set_meta("card_period", period)
+        for key in [k for k, r in list(self.ratings.items()) if r]:
+            self._load_ratings(key)
+        self.stats_version += 1
 
     def set_level(self, level):
         self.level = level
@@ -402,6 +415,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path == "/api/period":
+            period = parse_qs(url.query).get("name", [None])[0]
+            if period is not None and period not in ratings.PERIODS:
+                return self._json({"error": "unknown time period"}, 400)
+            self.app.set_period(period)
+            return self._json({"ok": True})
         if url.path == "/api/refresh":
             key = tuple(parse_qs(url.query).get("set", [""])[0].split("/"))
             try:

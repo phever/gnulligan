@@ -197,10 +197,12 @@ button:hover, button.active { background: var(--surface-3); color: var(--text); 
 /* ---- draft ratings ---- */
 .cols-draft { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); align-items: start; }
 @media (max-width: 1200px) { .cols-draft { grid-template-columns: 1fr; } }
-.credit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; margin-bottom: 12px; }
-.credit .note { margin: 0; flex: 1 1 420px; }
+.credit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-bottom: 14px; }
+.credit .note { margin: 0; flex: 1 0 100%; }
+.credit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; }
 .level { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .level input { width: 180px; accent-color: var(--accent); }
+.level select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: inherit; }
 .level-now { min-width: 165px; }
 .note { color: var(--text-2); font-size: 12px; margin: -4px 0 10px; }
 .top-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }

@@ -3,6 +3,7 @@ import gzip
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from gnulligan import cards, ratings
 
@@ -123,7 +124,7 @@ class CardPageTest(unittest.TestCase):
 
     def test_fills_in_missing_cards_only(self):
         page = ratings.read_card_page(self.page("Bear", "Brand New"))
-        r = ratings.Ratings(rated().data, FakeDB(), page, "2026-12-25")
+        r = ratings.Ratings(rated().data, FakeDB(), page)
         for least in (0.6, 0):
             r.set_level(least)
             rows = r.rows([6, 5], 2, 1, [2, 2, 5, 5])
@@ -134,6 +135,25 @@ class CardPageTest(unittest.TestCase):
             self.assertGreater(rows[5]["strong"], 0)
         self.assertEqual(r.info["imported"]["cards"], 1)
         self.assertAlmostEqual(r.info["imported"]["gap"], 0.02)
+
+    def test_time_period_replaces_numbers(self):
+        page = ratings.read_card_page(self.page("Bear"))
+        fill = ratings.read_card_page(self.page("Brand New"))
+        r = ratings.Ratings(rated().data, FakeDB(), fill, page, "LAST_WEEK", {"LAST_WEEK": "2026-12-25"})
+        for least in (0.6, 0):  # win rates count everyone, whatever the level
+            r.set_level(least)
+            rows = r.rows([6, 2, 5], 1, 1, [])
+            self.assertAlmostEqual(rows[6]["gih"]["wr"], 0.58)
+            self.assertEqual((rows[6]["ata"], rows[6]["wheel"]["p"]), (1.5, 0.25))
+            self.assertEqual(rows[2]["ata"], 2.0)  # not on the period's page
+            self.assertEqual(rows[5]["ata"], 1.5)  # only on the other page
+        # Bear used to go at pick 5 and now goes at 1.5, so it is wanted more.
+        before = rated().rows([6, 2], 1, 1, [])[6]["strong"]
+        # (Three cards are too few to learn from: say strength falls with average pick.)
+        with mock.patch.object(ratings, "_least_squares", return_value=[0, -1, 0, 0, 0]):
+            r.set_level(0.6)
+        self.assertGreater(r.rows([6, 2], 1, 1, [])[6]["strong"], before)
+        self.assertTrue(r.info["shown"])
 
     def test_names_match_without_accents(self):
         self.assertEqual(ratings._norm("Troll of Khazad-dûm"), ratings._norm("Troll of Khazad-dum"))
@@ -146,7 +166,7 @@ class CardPageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ratings.read_card_page("a,b\n1,2\n")
         with self.assertRaises(ValueError):
-            ratings.import_card_page(rated(), self.page("Bear", "X", "Y"))
+            ratings.import_card_page(rated(), self.page("Bear", "X", "Y"), "LAST_WEEK")
 
 
 class DraftViewTest(unittest.TestCase):
