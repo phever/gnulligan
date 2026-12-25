@@ -267,6 +267,16 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(picks[0]["pack"], [5, 6, 7])
         self.assertEqual(picks[0]["event"], "CubeDraft_X_20260101")
 
+    def test_resent_card_of_the_last_pick_is_skipped(self):
+        # A double click sends the last card again as the next pick, before the real one.
+        log = FakeLog()
+        pick = ('[UnityCrossThreadLogger]==> EventPlayerDraftMakePick {"id":"2","request":'
+                '"{\\"DraftId\\":\\"d1\\",\\"GrpIds\\":[%d],\\"Pack\\":1,\\"Pick\\":%d}"}\n')
+        show = ('[UnityCrossThreadLogger]Draft.Notify {"draftId":"d1","SelfPick":%d,"SelfPack":1,'
+                '"PackCards":"%s"}\n')
+        log.lines += [show % (1, "5,6,7"), pick % (6, 1), show % (2, "8,9"), pick % (6, 2), pick % (9, 2)]
+        self.assertEqual([p["picked"] for p in run_picks(log)], [[6], [9]])
+
 
 def bot_status(log, pack, pick, cards, minute=0):
     log.lines.append("[UnityCrossThreadLogger]12/21/2026 1:%02d:00 PM\n" % minute)

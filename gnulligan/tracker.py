@@ -423,6 +423,8 @@ class Tracker:
         if any((p["pack_number"], p["pick_number"]) == key for p in draft["picks"]):
             return  # Arena sometimes logs the same pick twice
         pack = draft["pack"] if (draft["pack_number"], draft["pick_number"]) == key else None
+        if pack and not {int(g) for g in grp_ids} <= set(pack):
+            return  # a double click sends the last pick's card again; the real pick follows
         pick = {
             "draft_id": draft["draft_id"],
             "event": draft["event"],
