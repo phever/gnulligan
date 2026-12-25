@@ -114,6 +114,38 @@ def rated():
     return ratings.Ratings(data, FakeDB())
 
 
+class CardPageTest(unittest.TestCase):
+    HEADER = "Name,Color,Rarity,# Seen,ALSA,# Picked,ATA,# GP,% GP,GP WR,# OH,OH WR,# GD,GD WR,# GIH,GIH WR,# GNS,GNS WR,IIH\n"
+
+    def page(self, *names):
+        return self.HEADER + "".join(
+            '"%s",R,R,100,2.50,50,1.50,900,80.0%%,55.0%%,300,56.0%%,300,54.0%%,1000,58.0%%,300,50.0%%,8.0pp\n' % n for n in names)
+
+    def test_fills_in_missing_cards_only(self):
+        page = ratings.read_card_page(self.page("Bear", "Brand New"))
+        r = ratings.Ratings(rated().data, FakeDB(), page, "2026-12-25")
+        for least in (0.6, 0):
+            r.set_level(least)
+            rows = r.rows([6, 5], 2, 1, [2, 2, 5, 5])
+            self.assertEqual((rows[6]["imported"], rows[6]["gih"]["wr"]), (False, 0.6))
+            self.assertEqual((rows[5]["imported"], rows[5]["ata"], rows[5]["fit"], rows[5]["mates"]), (True, 1.5, None, []))
+            self.assertAlmostEqual(rows[5]["gih"]["wr"], 0.58)
+            self.assertIsNone(rows[5]["wheel"]["p"])
+            self.assertGreater(rows[5]["strong"], 0)
+        self.assertEqual(r.info["imported"]["cards"], 1)
+        self.assertAlmostEqual(r.info["imported"]["gap"], 0.02)
+
+    def test_empty_cells(self):
+        row = "Odd,,C,5,9.00,1,8.00,3,,,0,,0,,0,,3,,\n"
+        self.assertEqual(ratings.read_card_page(self.HEADER + row)["Odd"]["gih"], [0, 0])
+
+    def test_refuses_other_files(self):
+        with self.assertRaises(ValueError):
+            ratings.read_card_page("a,b\n1,2\n")
+        with self.assertRaises(ValueError):
+            ratings.import_card_page(rated(), self.page("Bear", "X", "Y"))
+
+
 class DraftViewTest(unittest.TestCase):
     def draft(self, **more):
         return {"event": "CubeDraft_Powered_20261215", "pack": [6, 2, 5], "pack_number": 1,

@@ -198,7 +198,29 @@ function renderLiveGame(g) {
 // Who the numbers are about, at the level the slider is set to.
 const players = (i) => (i.level ? `${pct(i.level, 0)}+ players` : "players");
 
-const credit = (i) => `<div class="credit"><div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}. Cards added since show "no data".</div>
+function cardPage(i) {
+  const [set, kind] = i.key.split("/");
+  return "https://www.17lands.com/card_data?" + new URLSearchParams({ expansion: set === "Powered Cube" ? "Cube - Powered" : set, format: kind + "Draft" });
+}
+
+// The file input isn't part of the page, which may be redrawn while the file dialog is open.
+window.addEventListener("click", (ev) => {
+  const button = ev.target.closest("[data-import]");
+  if (!button) return;
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".csv";
+  input.addEventListener("change", async () => {
+    const res = await fetch("/api/import?set=" + encodeURIComponent(button.dataset.import), { method: "POST", body: input.files[0] });
+    if (!res.ok) alert((await res.json()).error);
+  });
+  input.click();
+});
+
+const credit = (i) => `<div class="credit"><div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}. ${i.imported
+    ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a>, imported ${esc(i.imported.date)}. Their win rates count all players${Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : ""}.`
+    : `Cards added since show "no data"; a CSV from 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a> (Export data) can fill them in.`}
+    <button class="pill link" data-import="${esc(i.key)}">${i.imported ? "Import a newer CSV" : "Import CSV"}</button></div>
   ${levelSlider(i)}</div>`;
 
 const levelText = (l) => `<b>${l.min ? `${pct(l.min, 0)} or more` : "all players"}</b> <span class="n">${l.drafts.toLocaleString()} drafts</span>`;
@@ -244,6 +266,7 @@ function topPicks(top, pack, rated, info, took = []) {
     const drawn = r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null;
     return `<div class="top-pick${took.includes(r.id) ? " on" : ""}">
       <div class="tp-head"><span class="muted num">${i + 1}</span><b>${esc(c.name)}</b>${mana(c.mana)}</div>
+      ${r.imported ? `<div><span class="tag">card page</span></div>` : ""}
       <div class="muted">${esc(c.types.join(" "))}${r.in_colors && r.off.length ? ` · <span class="tag">off-color</span>` : ""}${took.includes(r.id) ? ` · <span class="tag">you took it</span>` : ""}</div>
       <div class="tp-share"><b class="num">${pct(r.strong, 0)}</b> <span class="muted">of ${players(info)} would take it</span></div>
       <div class="tp-lines">
@@ -289,7 +312,7 @@ function packTable(pack, ratings) {
   return `<div class="scroll"><table><thead><tr><th></th><th>Card</th>${cols.map(([key, label, about]) => `<th class="r sortable${key === (state.draftSort || "strong") ? " sorted" : ""}" data-dsort="${key}" title="${esc(about)}">${label}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((c) => {
       const r = ratings.cards[c.id];
-      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
+      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
     }).join("")}</tbody></table></div>`;
 }
 

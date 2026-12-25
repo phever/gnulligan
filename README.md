@@ -33,7 +33,10 @@ your Steam libraries.
 The first time you draft a set, or open an old draft of it, gnulligan downloads that set's
 [17Lands public data](https://www.17lands.com/public_datasets) (CC BY 4.0, 30 to 400 MB)
 in the background and keeps a summary of a few MB. `python3 -m gnulligan.ratings TRK` does it
-ahead of time. New sets get data about two weeks after release. Run the tests with `python3 -m unittest`.
+ahead of time. New sets get data about two weeks after release.
+
+When a cube has changed since that data came out, download the CSV from 17Lands' card data page
+(Export data) and add it with the Import CSV button on a draft's page. It rates the newer cards. Run the tests with `python3 -m unittest`.
 
 What it keeps, all without any setup:
 

@@ -9,6 +9,7 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
   POST /api/level?min=   count only 17Lands players with at least this win rate
   /api/stream       server-sent events: "live", "stats" and "replay" when they change
 """
@@ -109,6 +110,14 @@ class App:
                               cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                               preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
         self.fetching[key] = {0: "done", ratings.NO_DATA: "none"}.get(done.returncode, "failed")
+        self.ratings.pop(key, None)
+        self.stats_version += 1
+
+    def import_card_page(self, key, text):
+        rated = self.ratings.get(key)
+        if rated is None:
+            raise ValueError("There are no ratings for this set yet.")
+        ratings.import_card_page(rated, text)
         self.ratings.pop(key, None)
         self.stats_version += 1
 
@@ -378,6 +387,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path == "/api/import":
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > 5_000_000:
+                return self._json({"error": "That file is too big."}, 400)
+            try:
+                text = self.rfile.read(size).decode("utf-8")
+                self.app.import_card_page(tuple(parse_qs(url.query).get("set", [""])[0].split("/")), text)
+            except ValueError as e:  # includes text that isn't UTF-8
+                return self._json({"error": str(e)}, 400)
+            return self._json({"ok": True})
         try:
             level = float(parse_qs(url.query)["min"][0])
         except (KeyError, ValueError):

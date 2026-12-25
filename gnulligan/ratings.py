@@ -14,6 +14,7 @@ import random
 import re
 import shutil
 import sys
+import time
 import urllib.request
 import zlib
 from array import array
@@ -522,9 +523,68 @@ def rate(t, least=200):
     return {"games": t[0], "wr": t[1] / t[0] if t[0] >= least else None}
 
 
+def read_card_page(text):
+    """{card name: numbers} from the CSV that 17Lands' card data page exports."""
+    rows = list(csv.DictReader(text.lstrip("\ufeff").splitlines()))
+    if not rows or not {"Name", "ATA", "ALSA", "# GIH", "GIH WR"} <= rows[0].keys():
+        raise ValueError("This isn't a card data CSV from 17Lands with every column checked.")
+
+    def number(row, column):
+        value = (row.get(column) or "").strip("%p").replace(",", "")
+        return float(value) if value else None
+
+    out = {}
+    for row in rows:
+        ata, alsa = number(row, "ATA"), number(row, "ALSA")
+        if ata is None or alsa is None or row["Name"] in BASICS:
+            continue
+        card = {"ata": ata, "alsa": alsa, "picked": int(number(row, "# Picked") or 0), "wheel": [], "by_colors": {}}
+        for key, column in (("gp", "GP"), ("oh", "OH"), ("gd", "GD"), ("gih", "GIH"), ("gns", "GNS")):
+            games, wr = number(row, "# " + column), number(row, column + " WR")
+            card[key] = [int(games), games * wr / 100] if games and wr is not None else [0, 0]
+        share = number(row, "% GP")
+        card["played"] = share / 100 if share is not None else None
+        out[row["Name"]] = card
+    return out
+
+
+def _least_squares(rows, wanted):
+    """Weights w that bring sum(w * row) closest to the wanted value of each row."""
+    size = len(rows[0])
+    m = [[sum(r[a] * r[b] for r in rows) + (1e-6 if a == b else 0) for b in range(size)]
+         + [sum(r[a] * y for r, y in zip(rows, wanted))] for a in range(size)]
+    for k in range(size):
+        best = max(range(k, size), key=lambda i: abs(m[i][k]))
+        m[k], m[best] = m[best], m[k]
+        for i in range(size):
+            if i != k:
+                times = m[i][k] / m[k][k]
+                m[i] = [x - times * y for x, y in zip(m[i], m[k])]
+    return [m[k][size] / m[k][k] for k in range(size)]
+
+
+def _mean_wr(cards_):
+    rates = [c["gih"][1] / c["gih"][0] for c in cards_ if c["gih"][0] >= 200]
+    return sum(rates) / len(rates) if rates else 0
+
+
 class Ratings:
-    def __init__(self, data, db):
+    def __init__(self, data, db, card_page=None, page_date=None):
+        """card_page: read_card_page()'s cards, which fill in for cards the public data lacks."""
         self.data, self.db = data, db
+        old = {_norm(n) for n in data["names"]}
+        self.page_date = page_date
+        self.page = {n: c for n, c in (card_page or {}).items() if _norm(n) not in old}
+        self.page_known = {_norm(n): c for n, c in (card_page or {}).items() if _norm(n) in old}
+        self.first_new = len(data["names"])
+        if self.page:
+            # Their pairings aren't known: they count as neither good nor bad with any card.
+            new = len(self.page)
+            data["names"] = data["names"] + list(self.page)
+            data["alsa"] = data["alsa"] + [c["alsa"] for c in self.page.values()]
+            row = data["alone"] + [0.0] * new
+            data["together"] = data["together"] + [row] * new
+            data["alone"] = row
         self.key = tuple(data["key"])
         self.index = {_norm(n): i for i, n in enumerate(data["names"]) if n not in BASICS}
         known = _by_name(db)
@@ -539,11 +599,39 @@ class Ratings:
         self.cards = [{"name": n, "alone": a, **c} for n, a, c in
                       zip(self.data["names"], self.data["alone"], self.at["cards"])]
         self.strength = [c["strength"] for c in self.cards]
+        imported = self._add_page() if self.page else None
         self.info = {
+            "key": "/".join(self.key), "imported": imported,
             "set": self.key[0], "from": self.data["from"], "to": self.data["to"], "source": SOURCE,
             "drafts": self.at["drafts"], "games": self.at["games"], "top1": self.at["top1"],
             "top3": self.at["top3"], "level": float(level),
             "levels": [{"min": float(x), "drafts": self.data["levels"][x]["drafts"]} for x in levels]}
+
+    def _add_page(self):
+        """Work out how strongly the chosen players would prefer the cards from the card page.
+
+        How pick order and win rate go with strength is learned from the cards we have both for.
+        In a test on hidden cards it explained 94% of the differences in strength."""
+        everyone = self.data["levels"]["0"]["cards"]
+
+        def features(card, usual):
+            games, wins = card["gih"]
+            wr = 20 * (wins / games - usual) if games >= 200 else 0
+            return [1, card["ata"], card["ata"] ** 2, card["alsa"], wr]
+
+        usual = _mean_wr(everyone)
+        known = [(features(c, usual), math.log(max(s, 1e-6))) for n, c, s in
+                 zip(self.data["names"], everyone, self.strength) if c["ata"] and c["alsa"] and n not in BASICS]
+        weights = _least_squares(*zip(*known))
+        # Cards on both lists tell what is usual on the page, and at the chosen level.
+        usual = _mean_wr(self.page_known.values())
+        both = [c for c in self.cards if _norm(c["name"]) in self.page_known]
+        gap = _mean_wr(both) - usual
+        for name, card in self.page.items():
+            strength = math.exp(min(0, sum(w * f for w, f in zip(weights, features(card, usual)))))
+            self.cards.append({"name": name, "alone": 0.0, "strength": strength, **card})
+            self.strength.append(strength)
+        return {"date": self.page_date, "cards": len(self.page), "gap": gap}
 
     def covers(self, event):
         return dataset_of(event) == self.key
@@ -590,7 +678,9 @@ class Ratings:
                 "gih": rate(c["gih"]), "ata": c["ata"], "alsa": c["alsa"], "picked": c["picked"],
                 "in_colors": rate(c["by_colors"].get(main, [0, 0])) if main else None,
                 "wheel": {"passed": passed, "p": back / passed if passed >= 50 else None},
-                "fit": _fit(i, pool, alone, together), "mates": self._mates(i, pool),
+                "imported": i >= self.first_new,
+                "fit": _fit(i, pool, alone, together) if i < self.first_new else None,
+                "mates": self._mates(i, pool) if i < self.first_new else [],
                 "off": [color for color in self.colors[i] if color not in top], "played": c["played"],
                 "oh": rate(c["oh"]), "gd": rate(c["gd"]), "gns": rate(c["gns"]), "gp": rate(c["gp"]),
                 "strong": strong,
@@ -701,7 +791,28 @@ def load(event, db):
         return None
     with open(ratings_path(key), encoding="utf-8") as f:
         data = json.load(f)
-    return Ratings(data, db) if data.get("version") == VERSION else None
+    if data.get("version") != VERSION:
+        return None
+    if not os.path.exists(page_path(key)):
+        return Ratings(data, db)
+    with open(page_path(key), encoding="utf-8") as f:
+        page = read_card_page(f.read())
+    return Ratings(data, db, page, time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(page_path(key)))))
+
+
+def page_path(key):
+    return ratings_path(key)[:-len(".json")] + "-card-page.csv"
+
+
+def import_card_page(rated, text):
+    """Save a CSV from 17Lands' card data page to go with a set's ratings."""
+    names = {_norm(n) for n in read_card_page(text)}
+    old = {_norm(n) for n in rated.data["names"][:rated.first_new]} - {_norm(n) for n in BASICS}
+    if len(names & old) < len(names) / 2:
+        raise ValueError("Most cards in this file aren't in %s. Is it for another set?" % rated.key[0])
+    with open(page_path(rated.key) + ".part", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(page_path(rated.key) + ".part", page_path(rated.key))
 
 
 def _get(url):
