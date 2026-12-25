@@ -94,7 +94,12 @@ async function loadFrames() {
 
 // The server says the current game's replay changed.
 async function replayGrew(now) {
-  if (!rp || !now || now.match !== rp.match) return;
+  if (!rp || !now) return;
+  if (now.match !== rp.match) {
+    // A new match started: go along if we were watching live.
+    if (now.live && rp.follow) location.hash = replayHref({ match_id: now.match, game_number: now.game });
+    return;
+  }
   if (now.game !== rp.game) {
     // The next game of the match started: go along if we were watching live.
     if (now.live && now.game > rp.game && rp.follow) location.hash = replayHref({ match_id: now.match, game_number: now.game });
@@ -118,7 +123,12 @@ async function replayGrew(now) {
 // ---------- moving around ----------
 
 function seek(i) {
-  if (!rp || !rp.frames.length) { if (rp) $("#rp-table").innerHTML = `<div class="panel faint">Waiting for the game to start.</div>`; return; }
+  if (!rp) return;
+  if (!rp.frames.length) {
+    rp.follow = rp.live; // opened before the first frame: follow once it comes
+    $("#rp-table").innerHTML = `<div class="panel faint">Waiting for the game to start.</div>`;
+    return;
+  }
   const last = rp.frames.length - 1;
   rp.at = Math.max(0, Math.min(last, i));
   // Once following, stay so when the game ends, to move on to the next game.
