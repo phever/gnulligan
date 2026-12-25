@@ -32,15 +32,19 @@ async function renderDraftReplay(root, id, step) {
   draftShown = { id, at, last };
   const odd = p.cards.length && !p.cards.some((c) => c.fate === "taken");
   const go = (to, label, title) => (to >= 1 && to <= last ? `<a class="pill link" href="${draftHref(id, to)}" title="${title}">${label}</a>` : `<span class="pill faint">${label}</span>`);
+  // How often we took one of the top picks, where there was a choice and our card has data.
+  const judged = d.picks.filter((x) => x.cards.length > 3 && x.cards.some((c) => c.fate === "taken" && c.rated));
+  const agreed = (n) => judged.filter((x) => x.top.slice(0, n).some((t) => x.picked.some((c) => c.id === t.id))).length;
   root.innerHTML = `
-  <div class="live-head"><div><div class="title">Pack ${p.pack} Pick ${p.pick}</div><div class="meta">${esc(d.event || "Draft")} · ${when(d.time)}</div></div>
+  <div class="live-head"><div><div class="title">Pack ${p.pack} Pick ${p.pick}</div><div class="meta">${esc(d.event || "Draft")} · ${when(d.time)}${d.info ? ` · you took the top pick ${agreed(1)} times and one of the top 3 ${agreed(3)} times in ${judged.length} rated picks` : ""}</div></div>
     <div class="chips">${go(at - 1, "◀ Back", "Previous pick (←)")}${go(at + 1, "Next ▶", "Next pick (→)")}<a class="pill link" href="#/drafts">All drafts</a></div></div>
-  ${d.info ? credit(d.info) : ""}
+  ${d.info ? credit(d.info) : noRatings(d.fetching)}
   <div class="grid cols-draft">
     <section class="stack">
       ${odd ? `<div class="notice">Arena logged ${esc(p.picked.map((c) => c.name).join(", "))} as this pick, but it wasn't in the pack, so the real pick isn't known.</div>` : ""}
       ${p.first_seen ? `<div class="panel"><h2>Since you saw this pack at pick ${p.first_seen}</h2><div class="note">The other drafters took these ${p.gone_since.length} cards:</div>
         <div class="chips">${p.gone_since.map((c) => chip(c)).join("")}</div></div>` : ""}
+      ${d.info && p.cards.length ? topPicks(p.top, p.cards.map((c) => c.card), new Set(p.cards.filter((c) => c.rated).map((c) => c.card.id)), d.info, p.picked.map((c) => c.id)) : ""}
       <div class="panel"><h2>The pack · ${p.cards.length} cards</h2>${p.cards.length ? draftPack(p) : `<div class="faint">This pack isn't in Arena's log. You took ${esc(p.picked.map((c) => c.name).join(", "))}.</div>`}</div>
     </section>
     <section class="panel"><h2>Picks</h2><div class="scroll"><table><tbody>${d.picks.map((x, i) => {

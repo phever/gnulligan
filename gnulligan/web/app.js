@@ -195,12 +195,83 @@ function renderLiveGame(g) {
 
 // ---------- draft ratings (17Lands' public data; see gnulligan/ratings.py) ----------
 
-const credit = (i) => `<div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public Powered Cube data (CC BY 4.0), worked out by gnulligan: ${i.drafts.toLocaleString()} drafts and ${i.games.toLocaleString()} games, ${esc(i.from)} to ${esc(i.to)}. The cube has changed since; newer cards show "no data".</div>`;
+// Who the numbers are about, at the level the slider is set to.
+const players = (i) => (i.level ? `${pct(i.level, 0)}+ players` : "players");
+
+const credit = (i) => `<div class="credit"><div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}. Cards added since show "no data".</div>
+  ${levelSlider(i)}</div>`;
+
+const levelText = (l) => `<b>${l.min ? `${pct(l.min, 0)} or more` : "all players"}</b> <span class="n">${l.drafts.toLocaleString()} drafts</span>`;
+function levelSlider(i) {
+  const at = i.levels.findIndex((l) => l.min === i.level);
+  return `<label class="level" title="Count only drafts by players who win at least this share of their games in 17Lands' data (and have 50+ games). Fewer drafts make the numbers less certain."><span class="muted">Player win rate</span>
+    <input type="range" min="0" max="${i.levels.length - 1}" value="${at}" data-levels="${esc(JSON.stringify(i.levels))}">
+    <span class="num level-now">${levelText(i.levels[at])}</span></label>`;
+}
+
+// While dragging, only the label follows; the server switches level when the slider is let go.
+for (const kind of ["input", "change"]) {
+  window.addEventListener(kind, (ev) => {
+    if (!ev.target.dataset?.levels) return;
+    const level = JSON.parse(ev.target.dataset.levels)[+ev.target.value];
+    ev.target.parentElement.querySelector(".level-now").innerHTML = levelText(level);
+    if (kind === "change") fetch("/api/level?min=" + level.min, { method: "POST" });
+  });
+}
+
+// Why a draft has no ratings (yet).
+function noRatings(fetching) {
+  const why = {
+    working: "Getting 17Lands' data for this set. It takes a minute or two, and the ratings appear here by themselves.",
+    none: "17Lands has no public data for this set yet. It usually comes out about two weeks after release.",
+    failed: "Couldn't get 17Lands' data for this set. gnulligan tries again after a restart.",
+    done: "", }[fetching ?? "x"] ?? "17Lands has no public data for this kind of draft.";
+  return why && `<div class="notice" style="margin-bottom:16px">${why}</div>`;
+}
+
 const rateCell = (t) => (!t ? `<span class="faint">—</span>` : t.wr == null ? `<span class="faint" title="Too few games">— <span class="n">${t.games}</span></span>` : `${pct(t.wr)} <span class="n">${t.games.toLocaleString()}</span>`);
 const pickNo = (x) => (x == null ? "—" : x.toFixed(1));
 
+// The three cards strong players would most likely take here, with the numbers behind them.
+// `took` marks our pick when looking back at a draft.
+function topPicks(top, pack, rated, info, took = []) {
+  if (!top.length) return `<div class="panel"><h2>Top picks</h2><div class="faint">No data for the cards in this pack.</div></div>`;
+  const cards = new Map(pack.map((c) => [c.id, c]));
+  const unrated = pack.filter((c) => !rated.has(c.id) && !/^(Plains|Island|Swamp|Mountain|Forest)$/.test(c.name)).length;
+  const line = (label, value, about = "") => `<div${about ? ` title="${esc(about)}"` : ""}><span class="muted">${label}</span><span class="num">${value}</span></div>`;
+  const box = (r, i) => {
+    const c = cards.get(r.id);
+    const drawn = r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null;
+    return `<div class="top-pick${took.includes(r.id) ? " on" : ""}">
+      <div class="tp-head"><span class="muted num">${i + 1}</span><b>${esc(c.name)}</b>${mana(c.mana)}</div>
+      <div class="muted">${esc(c.types.join(" "))}${r.in_colors && r.off.length ? ` · <span class="tag">off-color</span>` : ""}${took.includes(r.id) ? ` · <span class="tag">you took it</span>` : ""}</div>
+      <div class="tp-share"><b class="num">${pct(r.strong, 0)}</b> <span class="muted">of ${players(info)} would take it</span></div>
+      <div class="tp-lines">
+        ${line("Win rate in hand", rateCell(r.gih))}
+        ${r.in_colors ? line("In your colors", rateCell(r.in_colors)) : ""}
+        ${line("Opening hand / drawn later", `${pct(r.oh.wr)} / ${pct(r.gd.wr)}`)}
+        ${line("Better when drawn", signedPct(drawn), "Win rate with the card in hand minus win rate when it stayed in the library")}
+        ${line("Fit with your picks", signedPct(r.fit))}
+        ${line("Usually taken / last seen", `${pickNo(r.ata)} / ${pickNo(r.alsa)}`)}
+        ${r.wheel.p == null ? "" : line("Wheels", pct(r.wheel.p, 0))}
+        ${line("Makes the deck", pct(r.played, 0))}
+      </div>
+      ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${esc(name)} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
+    </div>`;
+  };
+  return `<div class="panel"><h2>Top picks</h2>
+    <div class="note">Ranked by what ${players(info)} would take, given your picks. In testing their pick was one of the three ${pct(info.top3, 0)} of the time.${unrated > 0 ? ` <b>${unrated} card${unrated > 1 ? "s" : ""} in this pack ${unrated > 1 ? "have" : "has"} no data and can't be ranked.</b>` : ""}</div>
+    <div class="top-picks">${top.map(box).join("")}</div></div>`;
+}
+
+function liveTop(ratings) {
+  const ids = Object.keys(ratings.cards).map(Number);
+  const top = ids.sort((a, b) => ratings.cards[b].strong - ratings.cards[a].strong).slice(0, 3).map((id) => ({ id, ...ratings.cards[id] }));
+  return top;
+}
+
 const DRAFT_COLUMNS = [
-  ["strong", "Strong players", "How often drafters with a 60%+ win rate would take this card from the rated cards in this pack", (r) => r.strong, (r) => pct(r.strong, 0)],
+  ["strong", "Would take", "How often players at the chosen win rate would take this card from the rated cards in this pack, given your picks", (r) => r.strong, (r) => pct(r.strong, 0)],
   ["gih", "Win rate", "Games won when the card was in hand at some point, and how many games that is", (r) => r.gih.wr, (r) => rateCell(r.gih)],
   ["colors", "In your colors", "The same win rate in decks of your two main colors", (r) => r.in_colors?.wr, (r) => rateCell(r.in_colors)],
   ["fit", "Fit", "How much better decks holding your picks did with this card in them. A small nudge, not a verdict", (r) => r.fit, (r) => signedPct(r.fit)],
@@ -224,7 +295,7 @@ function packTable(pack, ratings) {
 
 function openColors(open) {
   if (!open) return `<div class="faint">Shows after the first few picks of pack 1.</div>`;
-  return `<div class="note">Good cards to expect in pack 3 compared with usual, from what your neighbor passed in pack 1. A nudge: even the most open tenth of colors averaged only about 16% more.</div>
+  return `<div class="note">Good cards to expect in pack 3 compared with usual, from what your neighbor passed in pack 1. A nudge, not a verdict.</div>
     <table><tbody>${open.map((o) => `<tr><td>${colorPips(o.color)}</td><td class="r num">${o.supply >= 0 ? "+" : "−"}${Math.abs(o.supply * 100).toFixed(0)}%</td></tr>`).join("")}</tbody></table>`;
 }
 
@@ -242,9 +313,10 @@ function renderDraft(d) {
   const r = d.ratings;
   return `
   <div class="live-head"><div><div class="title">Drafting · Pack ${d.pack_number} Pick ${d.pick_number}</div><div class="meta">${esc(d.event || "")}</div></div></div>
-  ${r ? credit(r.info) : ""}
+  ${r ? credit(r.info) : noRatings(d.fetching)}
+  ${r?.bots ? `<div class="notice" style="margin-bottom:16px">These numbers come from drafts between people. Bots pick differently, so wheel chances are left out and pick timing is only a rough guide.</div>` : ""}
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
-    <section class="stack"><div class="panel"><h2>Current pack · ${pack.length} cards</h2>
+    <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info) : ""}<div class="panel"><h2>Current pack · ${pack.length} cards</h2>
       ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
@@ -260,13 +332,13 @@ function renderDraft(d) {
 
 // Our picks against everyone's.
 function youVsEveryone(c) {
-  if (!c || !c.cards.length) return "";
+  if (!c.cards.length) return "";
   const about = { early: "2+ picks earlier than most", usual: "About when most do", late: "2+ picks later than most" };
-  return `<div class="panel"><h2>You vs. everyone · ${c.drafts} drafts</h2>${credit(c.info)}
-    <table><thead><tr><th>You took it</th><th class="r">Picks</th><th class="r">Your win rate with it in hand</th><th class="r">Everyone's, same cards</th></tr></thead>
+  return `<div class="panel"><h2>You vs. ${c.info.level ? players(c.info) : "everyone"} · ${esc(c.info.set)} · ${c.drafts} drafts</h2>${credit(c.info)}
+    <table><thead><tr><th>You took it</th><th class="r">Picks</th><th class="r">Your win rate with it in hand</th><th class="r">Theirs, same cards</th></tr></thead>
     <tbody>${Object.entries(c.groups).map(([k, g]) => `<tr><td>${about[k]}</td><td class="r num">${g.picks}</td><td class="r num">${pct(g.wr)} <span class="n">${g.games}</span></td><td class="r num">${pct(g.usual)}</td></tr>`).join("")}</tbody></table>
     <div class="note" style="margin-top:8px">The small numbers count each card seen in each game, so one game counts several times.</div>
-    <div class="scroll" style="max-height:420px"><table><thead><tr><th></th><th>Card</th><th class="r">Your pick</th><th class="r">Everyone's</th><th class="r">Earlier by</th><th class="r">Your games</th><th class="r">Everyone's win rate</th></tr></thead>
+    <div class="scroll" style="max-height:420px"><table><thead><tr><th></th><th>Card</th><th class="r">Your pick</th><th class="r">Theirs</th><th class="r">Earlier by</th><th class="r">Your games</th><th class="r">Their win rate</th></tr></thead>
     <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${esc(x.name)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
 
@@ -566,7 +638,7 @@ async function renderDrafts(root) {
     <section class="stack">${s.drafts.map((d) => `<div class="panel"><h2>${esc(d.event || "Draft")} · ${when(d.time)} · ${d.picks.length} picks</h2>
       <a class="pill link" style="margin-bottom:10px" href="${draftHref(d.draft_id)}">▶ Replay draft</a>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
-    <section class="stack">${youVsEveryone(s.compare)}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
+    <section class="stack">${s.compare.map(youVsEveryone).join("")}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
       <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
       <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
     </div></section></div>`;

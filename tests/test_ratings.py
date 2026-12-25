@@ -38,43 +38,78 @@ class RatingsTest(unittest.TestCase):
                          *[p + n for n in NAMES for p in ("deck_", "opening_hand_", "drawn_")]],
                   [["a", "RG", "True", 1, 1, 0, 1, 0, 1, 0, 0, 0, 17, 3, 2]])
             names, picks = ratings.read(draft, ratings._parse_picks, "pack_card_")
-            self.assertEqual(names, NAMES)
-            self.assertEqual((picks[0][3], list(picks[0][4]), picks[0][8]), (1, [0, 1], "2025-11-01"))
+            self.assertEqual(names, sorted(NAMES))
+            self.assertEqual((picks[0][3], list(picks[0][4]), picks[0][8]), ((1,), [0, 1], "2025-11-01"))
             names, games = ratings.read(game, ratings._parse_games, "deck_")
             _draft, colors, won, deck, copies, opening, drawn = games[0]
-            self.assertEqual((names, colors, won), (NAMES, "RG", True))
-            self.assertEqual((list(deck), list(copies)), ([0, 1, 3], [1, 1, 17]))
-            self.assertEqual((list(opening), list(drawn)), ([0, 3], [1, 3]))
+            self.assertEqual((names, colors, won), (sorted(NAMES), "RG", True))
+            self.assertEqual((list(deck), list(copies)), ([0, 1, 2], [1, 1, 17]))
+            self.assertEqual((list(opening), list(drawn)), ([0, 2], [1, 2]))
+
+    def test_reads_old_files(self):
+        # A tar archive, match win rates, counts like "1.0", cards out of order.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "d.gz")
+            with gzip.open(path, "wt", newline="") as f:
+                f.write("d.csv" + "\0" * 507 + "user_match_win_rate_bucket,user_n_matches_bucket,draft_id,"
+                        "draft_time,pack_number,pick_number,pick,pick_maindeck_rate,"
+                        "pack_card_Rock,pack_card_Bear,pack_card_Bolt\n"
+                        "0.62,100,a,2021-05-01 10:00:00,0,0,Bear,1.0,0.0,1.0,1.0\n" + "\0" * 512)
+            names, picks = ratings.read(path, ratings._parse_picks, "pack_card_")
+        self.assertEqual(names, ["Bear", "Bolt", "Rock"])
+        self.assertEqual([(p[3], list(p[4]), p[6], p[7]) for p in picks], [((0,), [0, 1], 0.62, 100)])
 
     def test_first_pick_of_pack_one_is_made_up_for(self):
         # Bear goes first in packs 2 and 3; the data has no pack 1 first picks. Taken third once.
-        row = lambda pack, pick: ("a", pack, pick, 0, [0], 1.0, 0.5, 100, "")
-        ata, *_ = ratings._pick_order([row(1, 0), row(2, 0), row(0, 2)], 1)[0]
-        self.assertEqual(ata, (1.5 * 1 + 1.5 * 1 + 3) / 4)
+        row = lambda pack, pick: ("a", pack, pick, (0,), [0], (1.0,), 0.5, 100, "")
+        weight, total = ratings._pick_order([row(1, 0), row(2, 0), row(0, 2)], 1, 1.5)["ata"][0]
+        self.assertEqual(total / weight, (1.5 * 1 + 1.5 * 1 + 3) / 4)
 
     def test_wheel_skips_the_card_we_took(self):
-        picks = [("a", 0, 1, 0, [0, 1, 2], 1, 0.5, 1, ""), ("a", 0, 9, 1, [1], 1, 0.5, 1, "")]
-        wheel = ratings._wheel(picks, 3)
+        picks = [("a", 0, 1, (0,), [0, 1, 2], (1,), 0.5, 1, ""), ("a", 0, 9, (1,), [1], (1,), 0.5, 1, "")]
+        wheel = ratings._wheel(picks, 3, 8, 15)
         self.assertEqual([w[1] for w in wheel], [[0, 0], [1, 1], [1, 0]])
 
     def test_preferred_card_is_stronger(self):
-        pick = lambda taken: ("a", 0, 1, taken, [0, 1], 1, 0.6, 100, "")
-        strength = ratings._choice_strength([pick(0)] * 30 + [pick(1)] * 10, 2)
+        strength = ratings._choice_strength([(0, [0, 1])] * 30 + [(1, [0, 1])] * 10, 2)
         self.assertAlmostEqual(strength[0] / (strength[0] + strength[1]), 0.75, delta=0.02)
+
+    def test_two_cards_per_pick(self):
+        pick = ("a", 0, 0, (0, 2), [0, 1, 2], (1, 1), 0.5, 1, "")
+        self.assertEqual(list(ratings._choices(pick)), [(0, [0, 1, 2]), (2, [1, 2])])
+
+    def test_events(self):
+        for event, key in {
+            "PremierDraft_TRK_20261110": ("TRK", "Premier"), "QuickDraft_FRA_20261001": ("FRA", "Premier"),
+            "TradDraft_TRK_20261110": ("TRK", "Premier"), "PickTwoDraft_TRK_20261110": ("TRK", "PickTwo"),
+            "CubeDraft_Powered_20261215": ("Powered Cube", "Premier"), "CubeDraft_Arena_20261215": None,
+            "Traditional_Ladder": None, None: None,
+        }.items():
+            self.assertEqual(ratings.dataset_of(event), key, event)
+
+    def test_levels(self):
+        self.assertEqual(ratings._band(0.58, 100), ratings.LEVELS.index(0.58))
+        self.assertEqual(ratings._band(0.7, 10), 0)  # too few games to say
+        self.assertEqual(ratings._add({"a": [1, 2]}, {"a": [3, 4], "b": 1}), {"a": [4, 6], "b": 1})
 
 
 def rated():
     t = [1000, 600]
-    card = lambda name, ata, strength: {
-        "name": name, "ata": ata, "alsa": ata, "picked": 9, "seen": 9, "played": 1, "strength": strength,
-        "wheel": [[100, 25]] * 7, "alone": 0.0, "by_colors": {"RG": [500, 300]},
+    card = lambda ata, strength: {
+        "ata": ata, "alsa": ata, "picked": 9, "played": 1, "strength": strength,
+        "wheel": [[100, 25]] * 7, "by_colors": {"RG": [500, 300]},
         **{k: t for k in ("gp", "oh", "gd", "gih", "gns")}}
-    data = {"from": "", "to": "", "drafts": 1, "games": 1, "strong_drafts": 1,
-            "cards": [card("Bear", 5.0, 0.3), card("Bolt, Big", 2.0, 0.1), card("Rock", 1.0, 1.0),
-                      card("Plains", 9.0, 0.0)],
+    level = lambda bear: {
+        "drafts": 1000, "games": 1, "top1": 0.5, "top3": 0.8,
+        "weights": {"1.0": [1, 0, 0, 0], "2.0": [1, 1, -1.3, 0]},
+        "cards": [card(5.0, bear), card(2.0, 0.1), card(1.0, 1.0), card(9.0, 0.0)],
+        "decks": {"RG": t, "R": t},
+        "shape": {"lands": {"16": t}, "rocks": {"1": t}, "creatures": {"9": [3, 1]}}}
+    data = {"key": ["Powered Cube", "Premier"], "from": "", "to": "", "seats": 8, "per_pick": 1,
+            "names": NAMES[:3] + ["Plains"], "alone": [0.0] * 4, "alsa": [5.0, 2.0, 1.0, 9.0],
             "together": [[], [0.01], [0.02, 0.03], [0, 0, 0]],
-            "open": {c: [[0, 1, 0.1]] * 14 for c in "WUBRG"}, "decks": {"RG": t, "R": t},
-            "shape": {"lands": {"16": t}, "rocks": {"1": t}, "creatures": {"9": [3, 1]}}}
+            "open": {c: [[0, 1, 0.1]] * 14 for c in "WUBRG"},
+            "levels": {"0": level(0.05), "0.6": level(0.3)}}
     return ratings.Ratings(data, FakeDB())
 
 
@@ -86,16 +121,32 @@ class DraftViewTest(unittest.TestCase):
     def test_matches_by_name_and_skips_unknown_cards(self):
         view = rated().draft(self.draft())
         self.assertEqual(set(view["cards"]), {6, 2})  # another Bear printing; Brand New has no data
-        self.assertAlmostEqual(view["cards"][6]["strong"], 0.75)
+        self.assertAlmostEqual(sum(c["strong"] for c in view["cards"].values()), 1)
+        self.assertGreater(view["cards"][6]["strong"], view["cards"][2]["strong"])
         self.assertEqual(view["cards"][6]["wheel"], {"passed": 100, "p": 0.25})
         self.assertIsNone(view["cards"][6]["fit"])
 
+    def test_top_picks_lean_to_our_colors(self):
+        r = rated()
+        self.assertEqual([c["id"] for c in r.top([2, 6, 5], 2, 1, [])], [6, 2])  # Bear is stronger
+        # With red and blue picks, green Bear is off-color and Bolt moves up.
+        picks = [2, 2, 5, 5, 3]
+        share = lambda picks: {c["id"]: c["strong"] for c in r.top([2, 6], 2, 1, picks)}
+        self.assertGreater(share(picks)[2], share([])[2])
+        self.assertEqual(r.rows([6], 2, 1, picks)[6]["off"], ["G"])
+
+    def test_level_changes_the_ranking(self):
+        r = rated()
+        best = lambda: r.top([2, 6], 1, 1, [])[0]["id"]
+        self.assertEqual((best(), r.info["level"]), (6, 0.6))
+        r.set_level(0.55)  # no such level here: the nearest below
+        self.assertEqual((best(), r.info["level"]), (2, 0.0))
+
+    def test_no_wheel_against_bots(self):
+        self.assertIsNone(rated().rows([6], 1, 2, [], bots=True)[6]["wheel"]["p"])
+
     def test_no_wheel_after_pick_seven(self):
         self.assertIsNone(rated().draft(self.draft(pick_number=8))["cards"][6]["wheel"]["p"])
-
-    def test_other_events_have_no_ratings(self):
-        self.assertIsNone(rated().draft(self.draft(event="PremierDraft_TRK_20261101")))
-        self.assertIsNone(rated().draft(self.draft(event=None)))
 
     def test_compare_links_games_to_their_draft(self):
         pick = lambda draft, time, grp, n: {"draft_id": draft, "event": "CubeDraft_Powered_20261215",

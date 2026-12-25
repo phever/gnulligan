@@ -9,6 +9,7 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  POST /api/level?min=   count only 17Lands players with at least this win rate
   /api/stream       server-sent events: "live", "stats" and "replay" when they change
 """
 
@@ -16,6 +17,7 @@ import json
 import math
 import mimetypes
 import os
+import subprocess
 import sys
 import threading
 import traceback
@@ -48,7 +50,11 @@ class App:
         self.store = store.Store(db_path)
         self.db = cards.CardDB(card_db_path)
         self.text = cards.ClientText(client_text_path)
-        self.ratings = ratings.load(self.db)  # None until built with python3 -m gnulligan.ratings
+        self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
+        self.fetching = {}  # the same -> "working", "none", "failed" or "done"
+        self.level = self.store.get_meta("player_level")
+        if self.level is None:
+            self.level = ratings.DEFAULT_LEVEL
         self.lock = threading.Lock()
         self.tracker = tracker.Tracker(on_game=self._on_game, on_pick=self._on_pick,
                                        on_rank=lambda r: self.store.set_meta("rank", r),
@@ -75,6 +81,42 @@ class App:
 
     def _on_match(self, match_id, won):
         self.store.add_match(match_id, won)
+        self.stats_version += 1
+
+    # ---- 17Lands ratings -------------------------------------------------
+
+    def ratings_for(self, event):
+        key = ratings.dataset_of(event)
+        if key and key not in self.ratings:
+            loaded = ratings.load(event, self.db)
+            if loaded:
+                loaded.set_level(self.level)
+            self.ratings[key] = loaded
+        return self.ratings.get(key)
+
+    def fetch_ratings(self, event):
+        """Get or refresh a set's ratings in the background, once per run, when it is drafted.
+        Returns how that is going, or None if 17Lands' data can't cover the event."""
+        key = ratings.dataset_of(event)
+        if key and key not in self.fetching:
+            self.fetching[key] = "working"
+            threading.Thread(target=self._fetch_ratings, args=(event, key), daemon=True).start()
+        return self.fetching.get(key)
+
+    def _fetch_ratings(self, event, key):
+        # A process of its own, at low priority: it takes a minute of work on many cores.
+        done = subprocess.run([sys.executable, "-m", "gnulligan.ratings", event],
+                              cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
+        self.fetching[key] = {0: "done", ratings.NO_DATA: "none"}.get(done.returncode, "failed")
+        self.ratings.pop(key, None)
+        self.stats_version += 1
+
+    def set_level(self, level):
+        self.level = level
+        self.store.set_meta("player_level", level)
+        for r in filter(None, list(self.ratings.values())):
+            r.set_level(level)
         self.stats_version += 1
 
     def _on_pick(self, pick):
@@ -243,7 +285,9 @@ class App:
                 key=lambda c: (c["land"], c["mv"], c["name"]))
         draft = state["draft"]
         if draft:
-            draft["ratings"] = self.ratings.draft(draft) if self.ratings else None
+            draft["fetching"] = self.fetch_ratings(draft["event"])
+            rated = self.ratings_for(draft["event"])
+            draft["ratings"] = rated.draft(draft) if rated else None
             draft["event"] = self.text.event_name(draft["event"])
             draft["pack"] = [self.card(g) for g in draft["pack"]]
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
@@ -271,12 +315,18 @@ class App:
 
     def draft(self, draft_id):
         picks = [p for p in self.store.picks() if p["draft_id"] == draft_id]
-        return stats.draft_replay(picks, self.db, self.text, self.ratings) if picks else None
+        if not picks:
+            return None
+        event = picks[0].get("event")
+        fetching = self.fetch_ratings(event)
+        detail = stats.draft_replay(picks, self.db, self.text, self.ratings_for(event))
+        return {**detail, "fetching": fetching}
 
     def drafts(self):
         drafts = stats.drafts(self.store.picks(), self.db, self.text)
-        drafts["compare"] = (self.ratings.compare(self.store.picks(), self.store.games())
-                             if self.ratings else None)
+        events = {ratings.dataset_of(p.get("event")): p.get("event") for p in self.store.picks()}
+        drafts["compare"] = [r.compare(self.store.picks(), self.store.games())
+                             for r in map(self.ratings_for, events.values()) if r]
         return drafts
 
 
@@ -325,6 +375,17 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/stream":
             return self._stream()
         return self._static(url.path)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        try:
+            level = float(parse_qs(url.query)["min"][0])
+        except (KeyError, ValueError):
+            level = None
+        if url.path != "/api/level" or level is None or not 0 <= level <= 1:
+            return self._json({"error": "expected /api/level?min=0.6"}, 400)
+        self.app.set_level(level)
+        return self._json({"min": level})
 
     def _static(self, path):
         if path == "/":
