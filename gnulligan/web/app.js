@@ -193,16 +193,63 @@ function renderLiveGame(g) {
   </div>`;
 }
 
+// ---------- draft ratings (17Lands' public data; see gnulligan/ratings.py) ----------
+
+const credit = (i) => `<div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public Powered Cube data (CC BY 4.0), worked out by gnulligan: ${i.drafts.toLocaleString()} drafts and ${i.games.toLocaleString()} games, ${esc(i.from)} to ${esc(i.to)}. The cube has changed since; newer cards show "no data".</div>`;
+const rateCell = (t) => (!t ? `<span class="faint">—</span>` : t.wr == null ? `<span class="faint" title="Too few games">— <span class="n">${t.games}</span></span>` : `${pct(t.wr)} <span class="n">${t.games.toLocaleString()}</span>`);
+const pickNo = (x) => (x == null ? "—" : x.toFixed(1));
+
+const DRAFT_COLUMNS = [
+  ["strong", "Strong players", "How often drafters with a 60%+ win rate would take this card from the rated cards in this pack", (r) => r.strong, (r) => pct(r.strong, 0)],
+  ["gih", "Win rate", "Games won when the card was in hand at some point, and how many games that is", (r) => r.gih.wr, (r) => rateCell(r.gih)],
+  ["colors", "In your colors", "The same win rate in decks of your two main colors", (r) => r.in_colors?.wr, (r) => rateCell(r.in_colors)],
+  ["fit", "Fit", "How much better decks holding your picks did with this card in them. A small nudge, not a verdict", (r) => r.fit, (r) => signedPct(r.fit)],
+  ["ata", "Avg pick", "Average pick the card is taken at", (r) => (r.ata == null ? null : -r.ata), (r) => pickNo(r.ata)],
+  ["alsa", "Last seen", "Average last pick the card is still around", (r) => (r.alsa == null ? null : -r.alsa), (r) => pickNo(r.alsa)],
+  ["wheel", "Wheels", "Chance the card comes back to you 8 picks later if you pass it, and how often it was passed at this pick", (r) => r.wheel.p, (r) => (r.wheel.p == null ? `<span class="faint">—</span>` : `${pct(r.wheel.p, 0)} <span class="n">${r.wheel.passed.toLocaleString()}</span>`)],
+];
+
+function packTable(pack, ratings) {
+  const cols = DRAFT_COLUMNS.filter(([key]) => key !== "colors" || ratings.main);
+  const value = (cols.find(([key]) => key === state.draftSort) || cols[0])[3];
+  const at = (c) => (ratings.cards[c.id] ? value(ratings.cards[c.id]) ?? -98 : -99);
+  const rows = [...pack].sort((a, b) => at(b) - at(a));
+  const detail = (r) => `Opening hand ${pct(r.oh.wr)} · drawn later ${pct(r.gd.wr)} · not seen ${pct(r.gns.wr)} · in deck ${pct(r.gp.wr)} · played after ${pct(r.played, 0)} of ${r.picked.toLocaleString()} picks`;
+  return `<div class="scroll"><table><thead><tr><th></th><th>Card</th>${cols.map(([key, label, about]) => `<th class="r sortable${key === (state.draftSort || "strong") ? " sorted" : ""}" data-dsort="${key}" title="${esc(about)}">${label}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((c) => {
+      const r = ratings.cards[c.id];
+      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+function openColors(open) {
+  if (!open) return `<div class="faint">Shows after the first few picks of pack 1.</div>`;
+  return `<div class="note">Good cards to expect in pack 3 compared with usual, from what your neighbor passed in pack 1. A nudge: even the most open tenth of colors averaged only about 16% more.</div>
+    <table><tbody>${open.map((o) => `<tr><td>${colorPips(o.color)}</td><td class="r num">${o.supply >= 0 ? "+" : "−"}${Math.abs(o.supply * 100).toFixed(0)}%</td></tr>`).join("")}</tbody></table>`;
+}
+
+function deckShape(ratings) {
+  return `<div class="note">Win rate of finished decks by count, with what you have picked so far outlined. Basic lands count as lands. Low land counts are mostly cheap aggressive decks.</div>
+    ${Object.entries(ratings.shape).map(([kind, bins]) => `<div class="shape-row"><div>${{ lands: "Lands", rocks: "Mana rocks", creatures: "Creatures" }[kind]}<div class="faint num">you: ${ratings.mine[kind]}</div></div>
+      <div class="bins">${bins.map((b) => `<span class="bin num${b.count === ratings.mine[kind] ? " on" : ""}" title="${b.games.toLocaleString()} games">${b.count}<b>${pct(b.wr, 0)}</b></span>`).join("")}</div></div>`).join("")}`;
+}
+
 function renderDraft(d) {
   const picked = d.picks.flatMap((p) => p.picked);
   const counts = {};
   for (const c of picked) for (const k of c.colors || "C") counts[k] = (counts[k] || 0) + 1;
   const pack = [...d.pack].sort((a, b) => (a.colors || "Z").localeCompare(b.colors || "Z") || a.mv - b.mv);
+  const r = d.ratings;
   return `
   <div class="live-head"><div><div class="title">Drafting · Pack ${d.pack_number} Pick ${d.pick_number}</div><div class="meta">${esc(d.event || "")}</div></div></div>
-  <div class="grid cols-2">
-    <section class="panel"><h2>Current pack · ${pack.length} cards</h2>
-      <table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>
+  ${r ? credit(r.info) : ""}
+  <div class="grid ${r ? "cols-draft" : "cols-2"}">
+    <section class="stack"><div class="panel"><h2>Current pack · ${pack.length} cards</h2>
+      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
+    </div>
+    ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
+      <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>
+    <div class="panel"><h2>Deck shape</h2>${deckShape(r)}</div>` : ""}
     </section>
     <section class="panel"><h2>Your picks · ${picked.length}</h2>
       <div class="muted" style="margin-bottom:10px">${Object.entries(counts).map(([k, v]) => `${k === "C" ? "Colorless" : `<span class="pip ${k}" style="width:12px;height:12px;display:inline-block;vertical-align:-1px"></span>`} <span class="num">${v}</span>`).join(" &nbsp; ")}</div>
@@ -210,6 +257,25 @@ function renderDraft(d) {
     </section>
   </div>`;
 }
+
+// Our picks against everyone's.
+function youVsEveryone(c) {
+  if (!c || !c.cards.length) return "";
+  const about = { early: "2+ picks earlier than most", usual: "About when most do", late: "2+ picks later than most" };
+  return `<div class="panel"><h2>You vs. everyone · ${c.drafts} drafts</h2>${credit(c.info)}
+    <table><thead><tr><th>You took it</th><th class="r">Picks</th><th class="r">Your win rate with it in hand</th><th class="r">Everyone's, same cards</th></tr></thead>
+    <tbody>${Object.entries(c.groups).map(([k, g]) => `<tr><td>${about[k]}</td><td class="r num">${g.picks}</td><td class="r num">${pct(g.wr)} <span class="n">${g.games}</span></td><td class="r num">${pct(g.usual)}</td></tr>`).join("")}</tbody></table>
+    <div class="note" style="margin-top:8px">The small numbers count each card seen in each game, so one game counts several times.</div>
+    <div class="scroll" style="max-height:420px"><table><thead><tr><th></th><th>Card</th><th class="r">Your pick</th><th class="r">Everyone's</th><th class="r">Earlier by</th><th class="r">Your games</th><th class="r">Everyone's win rate</th></tr></thead>
+    <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${esc(x.name)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
+}
+
+window.addEventListener("click", (ev) => {
+  const th = ev.target.closest?.("th[data-dsort]");
+  if (!th) return;
+  state.draftSort = th.dataset.dsort;
+  $("#view").innerHTML = renderLive();
+});
 
 const replayHref = (g) => `#/replay/${encodeURIComponent(g.match_id)}/${g.game_number}`;
 const score = (won) => `${won.filter((w) => w === true).length}–${won.filter((w) => w === false).length}`;
@@ -498,11 +564,12 @@ async function renderDrafts(root) {
   const s = await getJSON("/api/drafts");
   root.innerHTML = `<div class="grid cols-2">
     <section class="stack">${s.drafts.map((d) => `<div class="panel"><h2>${esc(d.event || "Draft")} · ${when(d.time)} · ${d.picks.length} picks</h2>
+      <a class="pill link" style="margin-bottom:10px" href="${draftHref(d.draft_id)}">▶ Replay draft</a>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
-    <section class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
+    <section class="stack">${youVsEveryone(s.compare)}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
       <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
       <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
-    </section></div>`;
+    </div></section></div>`;
 }
 
 async function renderGames(root) {
@@ -520,6 +587,7 @@ async function render() {
     if (state.view === "live") root.innerHTML = renderLive();
     else if (state.view === "overview") await renderOverview(root);
     else if (state.view === "decks") await renderDecks(root, state.param, state.param2);
+    else if (state.view === "drafts" && state.param) await renderDraftReplay(root, state.param, state.param2);
     else if (state.view === "drafts") await renderDrafts(root);
     else if (state.view === "games") await renderGames(root);
     else if (state.view === "replay") await renderReplay(root, state.param, state.param2);

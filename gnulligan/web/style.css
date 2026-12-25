@@ -105,6 +105,8 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 tr.click { cursor: pointer; }
 tr.click:hover td { background: var(--surface-2); }
 tr.dim td { opacity: 0.38; }
+tr.on td { background: var(--surface-3); }
+td.fate { color: var(--text-2); font-weight: 600; padding-top: 12px; }
 .n { color: var(--text-3); font-size: 11px; margin-left: 4px; }
 .scroll { max-height: calc(100vh - 260px); overflow: auto; }
 
@@ -191,6 +193,16 @@ button:hover, button.active { background: var(--surface-3); color: var(--text); 
 .wide .meter { width: 36px; }
 .wide td:nth-child(2) { min-width: 190px; }
 .cols-side > * { min-width: 0; }
+
+/* ---- draft ratings ---- */
+.cols-draft { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 1200px) { .cols-draft { grid-template-columns: 1fr; } }
+.note { color: var(--text-2); font-size: 12px; margin: -4px 0 10px; }
+.shape-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; margin-bottom: 10px; }
+.shape-row .bins { display: flex; flex-wrap: wrap; gap: 4px; }
+.bin { padding: 2px 6px; border-radius: 5px; background: var(--surface-2); font-size: 11px; text-align: center; }
+.bin b { display: block; color: var(--text); }
+.bin.on { outline: 2px solid var(--accent); }
 .decktext { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
 .decktext > div:first-child { columns: 2; }
 .listrow { display: flex; gap: 8px; align-items: center; padding: 2px 0; break-inside: avoid; }

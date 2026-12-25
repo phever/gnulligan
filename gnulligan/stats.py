@@ -27,6 +27,7 @@ import time
 from collections import Counter, defaultdict
 
 WUBRG = "WUBRG"
+SEATS = 8  # drafters at a table
 
 
 def deck_key(game):
@@ -429,6 +430,48 @@ def match_detail(games, match_id, db, text, results):
     for g in gs:
         rows.append({**game_row(g, db, text), "boarded": list_changes(before, g.get("deck", {}), db)})
     return {"match_id": match_id, "won": results.get(match_id), "games": rows}
+
+
+def draft_replay(picks, db, text, ratings=None):
+    """One draft pick by pick: each pack we saw and what became of its cards. A pack comes back
+    SEATS picks later, so what is still in it then wheeled and the rest was taken by the others.
+
+    A card's "fate" is taken (by us), wheeled, gone, or None if we didn't see the pack again."""
+    at = {(p["pack_number"], p["pick_number"]): p for p in picks}
+    event = picks[0].get("event")
+    rated = ratings is not None and ratings.covers(event)
+    out = []
+    for (pack_number, pick_number), p in sorted(at.items()):
+        later = at.get((pack_number, pick_number + SEATS))
+        before = at.get((pack_number, pick_number - SEATS))
+        later = later if later and later["pack"] else None
+        taken, back = Counter(p["picked"]), Counter(later["pack"] if later else ())
+        took_later = set(later["picked"]) if later else set()
+        rows = []
+        for grp in p["pack"]:
+            if taken[grp]:
+                taken[grp] -= 1
+                fate = "taken"
+            elif later is None:
+                fate = None
+            elif back[grp]:
+                back[grp] -= 1
+                fate = "wheeled"
+            else:
+                fate = "gone"
+            rows.append({"card": db.get(grp), "fate": fate,
+                         "took_later": fate == "wheeled" and grp in took_later,
+                         "chance": ratings.wheel_chance(grp, pick_number) if rated else None})
+        gone = (Counter(before["pack"]) - Counter(before["picked"]) - Counter(p["pack"])
+                if before and p["pack"] else Counter())
+        out.append({"pack": pack_number, "pick": pick_number, "cards": rows,
+                    "picked": [db.get(g) for g in p["picked"]],
+                    "back_at": pick_number + SEATS if later else None,
+                    "first_seen": pick_number - SEATS if before and before["pack"] else None,
+                    "gone_since": [db.get(g) for g in gone.elements()]})
+    return {"draft_id": picks[0]["draft_id"], "event": text.event_name(event),
+            "time": picks[0].get("time"), "picks": out,
+            "info": ratings.info if rated else None}
 
 
 def drafts(picks, db, text):

@@ -48,11 +48,13 @@ class CardDB:
                 "SELECT LocId, Formatted, Loc FROM Localizations_enUS ORDER BY Formatted"
             ):
                 names[loc_id] = text
+            adds_mana = {str(ability) for ability, text in con.execute("SELECT Id, TextId FROM Abilities")
+                         if ": Add " in (names.get(text) or "")}
             rows = con.execute(
                 "SELECT GrpId, TitleId, ExpansionCode, Rarity, Colors, OldSchoolManaText,"
-                " Types, IsToken FROM Cards"
+                " Types, IsToken, AbilityIds FROM Cards"
             )
-            for grp, title, expansion, rarity, colors, mana, types, token in rows:
+            for grp, title, expansion, rarity, colors, mana, types, token, abilities in rows:
                 symbols = parse_mana(mana)
                 type_ids = _ints(types)
                 self.cards[grp] = {
@@ -68,6 +70,9 @@ class CardDB:
                     "types": [TYPE_NAMES.get(t, str(t)) for t in type_ids],
                     "land": 5 in type_ids,
                     "token": bool(token),
+                    # Mana rocks: artifacts, not creatures or lands, that tap for mana.
+                    "rock": 1 in type_ids and not {2, 5} & set(type_ids) and any(
+                        a.split(":")[0] in adds_mana for a in (abilities or "").split(",")),
                 }
             for value, name in con.execute(
                 "SELECT e.Value, l.Loc FROM Enums e JOIN Localizations_enUS l ON l.LocId = e.LocId"

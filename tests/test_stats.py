@@ -162,6 +162,19 @@ class DraftStatsTest(unittest.TestCase):
         self.assertEqual((rows[B]["ata"], rows[B]["taken"]), (1, 1))
         self.assertEqual(rows[B]["alsa"], 1.5)  # last seen pick 2 in d1, pick 1 in d2
 
+    def test_replay_shows_what_wheeled(self):
+        pick = lambda n, picked, pack: {"draft_id": "d1", "event": "E", "pack_number": 1, "time": n,
+                                        "pick_number": n, "picked": [picked], "pack": pack}
+        # Two copies of A: one is ours, the other wheels. B is taken by someone, LAND comes back.
+        d = stats.draft_replay([pick(9, A, [A, LAND]), pick(1, A, [A, A, B, LAND]), pick(2, B, [B, LAND])],
+                               FakeDB(), cards.ClientText())
+        first, second, ninth = d["picks"]
+        self.assertEqual([(c["card"]["id"], c["fate"], c["took_later"]) for c in first["cards"]],
+                         [(A, "taken", False), (A, "wheeled", True), (B, "gone", False),
+                          (LAND, "wheeled", False)])
+        self.assertEqual([c["fate"] for c in second["cards"]], ["taken", None])  # pick 10 not seen
+        self.assertEqual((ninth["first_seen"], [c["id"] for c in ninth["gone_since"]]), (1, [B]))
+
 
 if __name__ == "__main__":
     unittest.main()

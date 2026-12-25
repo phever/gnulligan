@@ -8,6 +8,7 @@ Endpoints (all JSON unless noted):
   /api/match?id=    the games of one match, including one being played
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
+  /api/draft?id=    one draft pick by pick, with what wheeled
   /api/stream       server-sent events: "live", "stats" and "replay" when they change
 """
 
@@ -22,7 +23,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import cards, logfile, stats, store, tracker
+from . import cards, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
@@ -47,6 +48,7 @@ class App:
         self.store = store.Store(db_path)
         self.db = cards.CardDB(card_db_path)
         self.text = cards.ClientText(client_text_path)
+        self.ratings = ratings.load(self.db)  # None until built with python3 -m gnulligan.ratings
         self.lock = threading.Lock()
         self.tracker = tracker.Tracker(on_game=self._on_game, on_pick=self._on_pick,
                                        on_rank=lambda r: self.store.set_meta("rank", r),
@@ -241,6 +243,7 @@ class App:
                 key=lambda c: (c["land"], c["mv"], c["name"]))
         draft = state["draft"]
         if draft:
+            draft["ratings"] = self.ratings.draft(draft) if self.ratings else None
             draft["event"] = self.text.event_name(draft["event"])
             draft["pack"] = [self.card(g) for g in draft["pack"]]
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
@@ -266,8 +269,15 @@ class App:
             self._replay_flags(detail["games"])
         return detail
 
+    def draft(self, draft_id):
+        picks = [p for p in self.store.picks() if p["draft_id"] == draft_id]
+        return stats.draft_replay(picks, self.db, self.text, self.ratings) if picks else None
+
     def drafts(self):
-        return stats.drafts(self.store.picks(), self.db, self.text)
+        drafts = stats.drafts(self.store.picks(), self.db, self.text)
+        drafts["compare"] = (self.ratings.compare(self.store.picks(), self.store.games())
+                             if self.ratings else None)
+        return drafts
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -307,6 +317,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "game, from and rev must be numbers"}, 400)
             replay = app.replay(query.get("match", [""])[0], number, max(start, 0), rev)
             return self._json(replay, 200 if replay else 404)
+        if url.path == "/api/draft":
+            detail = app.draft(query.get("id", [""])[0])
+            return self._json(detail, 200 if detail else 404)
         if url.path == "/api/drafts":
             return self._json(app.drafts())
         if url.path == "/api/stream":

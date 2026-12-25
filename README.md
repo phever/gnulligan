@@ -11,7 +11,7 @@ gnulligan is not affiliated with or endorsed by 17Lands.
 
 Early. The tracker and personal stats work: gnulligan follows Arena's log,
 tracks games and drafts, and serves a dashboard meant for a second monitor
-(no in-game overlay). 17Lands draft ratings are not in yet.
+(no in-game overlay). Draft ratings cover Powered Cube only so far.
 [docs/research.md](docs/research.md) has the background: 17Lands' data rules,
 how Arena's log and card database look under Proton, and the design that
 follows from them.
@@ -28,7 +28,11 @@ past games and drafts from Arena's saved session logs
 (`MTGA_Data/Logs/Logs/UTC_Log - <date>.log` in each Steam library's install) and
 from `Player-prev.log` and `Player.log`, then follows the live log. Games and picks are kept in `~/.local/share/gnulligan/gnulligan.db`
 (`--db` to change); `--log-dir` points at the log folder if it is not found in
-your Steam libraries. Run the tests with `python3 -m unittest`.
+your Steam libraries.
+
+For draft ratings, run `python3 -m gnulligan.ratings` once and restart gnulligan. It
+downloads about 120 MB of [17Lands' public data](https://www.17lands.com/public_datasets)
+(CC BY 4.0, Powered Cube, October–November 2025) and keeps a 2 MB summary. Run the tests with `python3 -m unittest`.
 
 What it keeps, all without any setup:
 
