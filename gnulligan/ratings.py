@@ -7,6 +7,7 @@ the first time a set is drafted. Everything is kept at several levels of player 
 
 import csv
 import gzip
+import io
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import shutil
 import sys
 import time
 import unicodedata
+import urllib.parse
 import urllib.request
 import zlib
 from array import array
@@ -29,6 +31,14 @@ from .stats import seats_of
 
 SOURCE = "https://www.17lands.com/public_datasets"
 INDEX = "https://www.17lands.com/api/public_datasets"
+CARD_PAGE = "https://www.17lands.com/api/card_data"
+PAGE_COLUMNS = {  # in the CSV of 17Lands' card data page -> in its data
+    "Name": "name", "ALSA": "avg_seen", "# Picked": "pick_count", "ATA": "avg_pick",
+    "# GP": "game_count", "% GP": "play_rate", "GP WR": "win_rate",
+    "# OH": "opening_hand_game_count", "OH WR": "opening_hand_win_rate",
+    "# GD": "drawn_game_count", "GD WR": "drawn_win_rate",
+    "# GIH": "ever_drawn_game_count", "GIH WR": "ever_drawn_win_rate",
+    "# GNS": "never_drawn_game_count", "GNS WR": "never_drawn_win_rate"}
 VERSION = 2  # of the ratings file
 NO_DATA = 3  # exit code when 17Lands has nothing for a set
 OLD_NAMES = {"user_match_win_rate_bucket": "user_game_win_rate_bucket",
@@ -801,6 +811,28 @@ def load(event, db):
     with open(page_path(key), encoding="utf-8") as f:
         page = read_card_page(f.read())
     return Ratings(data, db, page, time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(page_path(key)))))
+
+
+def fetch_card_page(key):
+    """The CSV that 17Lands' card data page would export for a set, made from the one request
+    the page itself makes. Only for when the user asks: 17Lands discourages automated use."""
+    query = {"expansion": "Cube - Powered" if key[0] == "Powered Cube" else key[0], "event_type": key[1] + "Draft",
+             # A cube changes between its runs, so leave out the earlier ones.
+             "time_period": "LATEST_EVENT" if "Cube" in key[0] else "ALL_TIME"}
+    with _get(CARD_PAGE + "?" + urllib.parse.urlencode(query)) as f:
+        found = json.load(f)["data"]
+    if not found:
+        raise ValueError("17Lands has no card data for this set right now.")
+    text = io.StringIO()
+    out = csv.writer(text)
+    out.writerow(PAGE_COLUMNS)
+    for card in found:
+        row = []
+        for column, field in PAGE_COLUMNS.items():
+            value = card.get(field)
+            row.append("" if value is None else "%.2f%%" % (100 * value) if field.endswith("_rate") else value)
+        out.writerow(row)
+    return text.getvalue()
 
 
 def page_path(key):

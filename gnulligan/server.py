@@ -9,6 +9,7 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  POST /api/refresh?set= get a set's current card data from 17Lands (one request) and add it
   POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
   POST /api/level?min=   count only 17Lands players with at least this win rate
   /api/stream       server-sent events: "live", "stats" and "replay" when they change
@@ -44,6 +45,9 @@ def p_within(library, copies, draws):
     return 1 - math.comb(library - copies, draws) / math.comb(library, draws)
 
 
+REFRESH_EVERY = 600  # seconds between requests to 17Lands for the same set's card data
+
+
 class App:
     def __init__(self, log_dir, db_path, card_db_path, client_text_path, archives=()):
         self.log_dir = log_dir
@@ -53,6 +57,7 @@ class App:
         self.text = cards.ClientText(client_text_path)
         self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
+        self.refreshed = {}  # the same -> when its card data was last asked for
         self.level = self.store.get_meta("player_level")
         if self.level is None:
             self.level = ratings.DEFAULT_LEVEL
@@ -120,6 +125,16 @@ class App:
         ratings.import_card_page(rated, text)
         self.ratings.pop(key, None)
         self.stats_version += 1
+
+    def refresh_card_page(self, key):
+        """Get a set's current card data from 17Lands: one request each time the user asks."""
+        if key not in self.ratings:
+            raise ValueError("There are no ratings for this set yet.")
+        wait = self.refreshed.get(key, -math.inf) + REFRESH_EVERY - time.monotonic()
+        if wait > 0:
+            raise ValueError("17Lands was asked for this a moment ago. Try again in %d minutes." % math.ceil(wait / 60))
+        self.refreshed[key] = time.monotonic()
+        self.import_card_page(key, ratings.fetch_card_page(key))
 
     def set_level(self, level):
         self.level = level
@@ -387,6 +402,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path == "/api/refresh":
+            key = tuple(parse_qs(url.query).get("set", [""])[0].split("/"))
+            try:
+                self.app.refresh_card_page(key)
+            except OSError as e:
+                return self._json({"error": "Couldn't get the data from 17Lands: %s" % e}, 502)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            return self._json({"ok": True})
         if url.path == "/api/import":
             size = int(self.headers.get("Content-Length") or 0)
             if size > 5_000_000:

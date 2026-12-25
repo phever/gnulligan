@@ -200,8 +200,30 @@ const players = (i) => (i.level ? `${pct(i.level, 0)}+ players` : "players");
 
 function cardPage(i) {
   const [set, kind] = i.key.split("/");
-  return "https://www.17lands.com/card_data?" + new URLSearchParams({ expansion: set === "Powered Cube" ? "Cube - Powered" : set, format: kind + "Draft" });
+  return "https://www.17lands.com/card_data?" + new URLSearchParams({ expansion: set === "Powered Cube" ? "Cube - Powered" : set, format: kind + "Draft",
+    // A cube changes between its runs, so leave out the earlier ones.
+    ...(set.includes("Cube") ? { time_period: "LATEST_EVENT" } : {}) });
 }
+
+// One request to 17Lands per press.
+let refreshing = null;
+const refreshButton = (i) => (refreshing === i.key
+  ? `<span class="pill">Getting card data…</span>`
+  : `<button class="pill link" data-refresh="${esc(i.key)}">Refresh card data from 17Lands</button>`);
+window.addEventListener("click", async (ev) => {
+  const key = ev.target.closest("[data-refresh]")?.dataset.refresh;
+  if (!key || refreshing) return;
+  refreshing = key;
+  render();
+  let error = null;
+  try {
+    const res = await fetch("/api/refresh?set=" + encodeURIComponent(key), { method: "POST" });
+    if (!res.ok) error = (await res.json()).error;
+  } catch { error = "gnulligan isn't running."; }
+  refreshing = null;
+  render();
+  if (error) alert(error);
+});
 
 // The file input isn't part of the page, which may be redrawn while the file dialog is open.
 window.addEventListener("click", (ev) => {
@@ -219,8 +241,8 @@ window.addEventListener("click", (ev) => {
 
 const credit = (i) => `<div class="credit"><div class="note">Card data from <a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}. ${i.imported
     ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a>, imported ${esc(i.imported.date)}. Their win rates count all players${Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : ""}.`
-    : `Cards added since show "no data"; a CSV from 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a> (Export data) can fill them in.`}
-    <button class="pill link" data-import="${esc(i.key)}">${i.imported ? "Import a newer CSV" : "Import CSV"}</button></div>
+    : `Cards added since show "no data"; 17Lands' <a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">card data page</a> can fill them in.`}
+    ${refreshButton(i)} <button class="pill link" data-import="${esc(i.key)}">Import CSV</button></div>
   ${levelSlider(i)}</div>`;
 
 const levelText = (l) => `<b>${l.min ? `${pct(l.min, 0)} or more` : "all players"}</b> <span class="n">${l.drafts.toLocaleString()} drafts</span>`;
