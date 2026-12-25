@@ -47,7 +47,8 @@ def dataset_of(event):
     Best of one, best of three and Quick Draft share the Premier Draft data."""
     if not event:
         return None
-    if event.startswith("CubeDraft_Powered"):
+    # This Arena Direct is a Powered Cube draft; TRK is only the prize.
+    if event.startswith(("CubeDraft_Powered", "ArenaDirect_TRK_Play_Draft")):
         return ("Powered Cube", "Premier")
     m = re.match(r"(?!Cube)\w*?Draft_([A-Z0-9]{3,4})(?:_|$)", event)
     return (m.group(1), "PickTwo" if "PickTwo" in event else "Premier") if m else None

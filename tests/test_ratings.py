@@ -83,6 +83,7 @@ class RatingsTest(unittest.TestCase):
             "PremierDraft_TRK_20261110": ("TRK", "Premier"), "QuickDraft_FRA_20261001": ("FRA", "Premier"),
             "TradDraft_TRK_20261110": ("TRK", "Premier"), "PickTwoDraft_TRK_20261110": ("TRK", "PickTwo"),
             "CubeDraft_Powered_20261215": ("Powered Cube", "Premier"), "CubeDraft_Arena_20261215": None,
+            "ArenaDirect_TRK_Play_Draft_20261225": ("Powered Cube", "Premier"),
             "Traditional_Ladder": None, None: None,
         }.items():
             self.assertEqual(ratings.dataset_of(event), key, event)
