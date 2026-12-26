@@ -14,6 +14,9 @@ TYPE_NAMES = {
 RARITY_NAMES = {0: "", 1: "basic", 2: "common", 3: "uncommon", 4: "rare", 5: "mythic"}
 WUBRG = "WUBRG"
 BACK_FACES = (1, 9)  # LinkedFaceType of a transforming and a modal card's back
+SPLIT = 6  # LinkedFaceType of a card that is cast as either of its halves
+LAND_TYPES = {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "Forest": "G"}
+LAND_SUBTYPES = {54: "W", 43: "U", 69: "B", 49: "R", 29: "G"}
 SCRYFALL = "https://api.scryfall.com/cards/"
 
 
@@ -36,6 +39,33 @@ def mana_value(symbols):
     return total
 
 
+def made_mana(texts, land=False, subtypes=()):
+    """The mana a card's abilities can make, as letters of 'WUBRGC'."""
+    made = {LAND_SUBTYPES[t] for t in subtypes if t in LAND_SUBTYPES}
+    for text in texts:
+        for added in re.findall(r": Add ([^.]*)", text):
+            if "any" in added and "color" in added:
+                made.update(WUBRG)
+            made.update(c for symbols in re.findall(r"\{((?:o[^}])+)\}", added) for c in symbols.split("o") if c)
+        if land and "choose a basic land type" in text:
+            made.update(WUBRG)
+        every = re.search(r"Each land is an? (\w+) in addition", text)
+        if land and every:
+            made.add(LAND_TYPES.get(every.group(1), "C"))
+    return "".join(c for c in WUBRG + "C" if c in made)
+
+
+def fetched(texts):
+    """What a fetch land can find: {"types": colors of the basic land types, "basic": only basics}, or None."""
+    for text in texts:
+        m = re.search(r"Search your library for an? ([^.]*?) card, put it onto the battlefield", text)
+        if m and "Sacrifice CARDNAME" in text:
+            named = "".join(c for name, c in LAND_TYPES.items() if name in m.group(1))
+            if named or m.group(1) == "basic land":
+                return {"types": named or WUBRG, "basic": m.group(1).startswith("basic")}
+    return None
+
+
 class CardDB:
     def __init__(self, path=None):
         self.cards = {}
@@ -52,16 +82,23 @@ class CardDB:
                 "SELECT LocId, Formatted, Loc FROM Localizations_enUS ORDER BY Formatted"
             ):
                 names[loc_id] = text
-            adds_mana = {str(ability) for ability, text in con.execute("SELECT Id, TextId FROM Abilities")
-                         if ": Add " in (names.get(text) or "")}
+            texts = {str(ability): names.get(text) or "" for ability, text in
+                     con.execute("SELECT Id, TextId FROM Abilities")}
+            adds_mana = {ability for ability, text in texts.items() if ": Add " in text}
             rows = con.execute(
                 "SELECT GrpId, TitleId, ExpansionCode, Rarity, Colors, OldSchoolManaText,"
-                " Types, IsToken, AbilityIds, CollectorNumber, LinkedFaceType FROM Cards"
+                " Types, IsToken, AbilityIds, CollectorNumber, LinkedFaceType, Subtypes, LinkedFaceGrpIds FROM Cards"
             )
-            for grp, title, expansion, rarity, colors, mana, types, token, abilities, number, face in rows:
+            split = {}  # GrpId -> the GrpIds of its halves
+            for row in rows:
+                grp, title, expansion, rarity, colors, mana, types, token, abilities, number, face, subs, linked = row
                 self.prints[grp] = (number, face in BACK_FACES)
                 symbols = parse_mana(mana)
                 type_ids = _ints(types)
+                own = [a.split(":")[0] for a in (abilities or "").split(",") if a]
+                said = [texts.get(a, "") for a in own]
+                if face == SPLIT and linked:
+                    split[grp] = _ints(linked)
                 self.cards[grp] = {
                     "id": grp,
                     "name": names.get(title, "#%d" % grp),
@@ -76,9 +113,13 @@ class CardDB:
                     "land": 5 in type_ids,
                     "token": bool(token),
                     # Mana rocks: artifacts, not creatures or lands, that tap for mana.
-                    "rock": 1 in type_ids and not {2, 5} & set(type_ids) and any(
-                        a.split(":")[0] in adds_mana for a in (abilities or "").split(",")),
+                    "rock": 1 in type_ids and not {2, 5} & set(type_ids) and any(a in adds_mana for a in own),
+                    "produces": made_mana(said, 5 in type_ids, _ints(subs or "")),
+                    "land_types": "".join(LAND_SUBTYPES.get(t, "") for t in _ints(subs or "")),
+                    "fetches": fetched(said) if 5 in type_ids else None,
                 }
+            for grp, halves in split.items():
+                self.cards[grp]["halves"] = [self.cards[h]["mana"] for h in halves if h in self.cards]
             for value, name in con.execute(
                 "SELECT e.Value, l.Loc FROM Enums e JOIN Localizations_enUS l ON l.LocId = e.LocId"
                 " WHERE e.Type = 'CounterType' ORDER BY l.Formatted"

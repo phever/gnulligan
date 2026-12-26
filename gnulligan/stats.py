@@ -27,6 +27,7 @@ import time
 from collections import Counter, defaultdict
 
 WUBRG = "WUBRG"
+BASICS = {"Plains", "Island", "Swamp", "Mountain", "Forest"}
 
 
 def seats_of(event):
@@ -438,6 +439,60 @@ def current_draft(games, saved, picks):
     if picks and (picks[-1].get("time") or 0) > latest:
         return None
     return key if key in drafted else None
+
+
+def drafts_picks(picks):
+    """draft id -> its picks in order, the drafts in the order they began."""
+    out = defaultdict(list)
+    for p in sorted(picks, key=lambda p: p.get("time") or 0):
+        out[p["draft_id"]].append(p)
+    for ps in out.values():
+        ps.sort(key=lambda p: (p["pack_number"], p["pick_number"]))
+    return dict(out)
+
+
+def deck_drafts(saved, picks, db):
+    """deck id -> the draft it was built from, for saved draft decks: the newest draft whose picks
+    all came before the deck was saved and hold two thirds of its nonbasic cards. The latter keeps
+    an old deck that is saved again after a later draft with its own draft."""
+    drafts = [(draft_id, max(p.get("time") or 0 for p in ps),
+               Counter(db.name(g) for p in ps for g in p["picked"]))
+              for draft_id, ps in reversed(drafts_picks(picks).items())]
+    out = {}
+    for key, deck in saved.items():
+        if deck["format"] != "Draft":
+            continue
+        wanted = _by_name(deck["main"], db)
+        for name in BASICS:
+            del wanted[name]
+        for draft_id, last, pool in drafts:
+            if last <= (deck["time"] or 0) and 3 * sum((wanted & pool).values()) >= 2 * sum(wanted.values()):
+                out[key] = draft_id
+                break
+    return out
+
+
+def all_picked(picks):
+    """Whether a draft's picks reach the last card of the third pack."""
+    last = max(picks, key=lambda p: (p["pack_number"], p["pick_number"]))
+    return last["pack_number"] >= 3 and 0 < len(last["pack"]) <= len(last["picked"])
+
+
+def building_draft(picks, saved, games, db, over=None):
+    """The newest draft, if all its picks are made and its deck isn't submitted yet, else None.
+    over: a draft the tracker knows to be finished, for when the log lacks the last picks."""
+    if not picks:
+        return None
+    draft_id, ps = list(drafts_picks(picks).items())[-1]
+    if not (all_picked(ps) or (over == draft_id and ps[-1]["pack_number"] >= 3)):
+        return None
+    if draft_id in deck_drafts(saved, ps, db).values():
+        return None
+    # A game of the event since then: a deck was submitted, even if we missed it.
+    last, event = max(p.get("time") or 0 for p in ps), ps[0].get("event")
+    if event and any(g.get("event_id") == event and (g.get("start") or 0) > last for g in games):
+        return None
+    return draft_id
 
 
 def match_detail(games, match_id, db, text, results):

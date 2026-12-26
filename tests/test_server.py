@@ -1,10 +1,14 @@
 import io
 import json
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from gnulligan import ratings
-from gnulligan.server import App
+from gnulligan import cards, ratings
+from gnulligan.server import App, Handler
 
 KEY = ("Powered Cube", "Premier")
 
@@ -35,6 +39,19 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual([c[0] for c in fetch.call_args_list], [(KEY, "LATEST_EVENT"), (KEY, "LAST_WEEK")])
 
 
+class LevelTest(unittest.TestCase):
+    def test_ratings_in_use_are_not_changed_in_place(self):
+        app = App("", ":memory:", None, None)
+        self.addCleanup(app.store.con.close)
+        old, new = mock.Mock(), mock.Mock()
+        app.ratings = {KEY: old, ("XXX", "Premier"): None}
+        with mock.patch.object(ratings, "load", return_value=new):
+            app.set_level(0.54)
+        old.set_level.assert_not_called()  # a request on another thread may be reading it
+        new.set_level.assert_called_once_with(0.54)
+        self.assertEqual(app.ratings, {KEY: new, ("XXX", "Premier"): None})
+
+
 class LiveDraftTest(unittest.TestCase):
     def test_deck_and_its_games_between_games(self):
         app = App("", ":memory:", None, None)
@@ -48,6 +65,94 @@ class LiveDraftTest(unittest.TestCase):
         draft = app.live()["current_draft"]
         self.assertEqual([g["match_id"] for g in draft["games"]], ["m2", "m1"])
         self.assertEqual((draft["matches"]["wins"], draft["matches"]["losses"]), (1, 1))
+
+
+class Cards(cards.CardDB):
+    def get(self, grp):
+        return {"id": grp, "name": "Card %d" % grp, "set": "", "rarity": "", "colors": "W", "mana": ["W"],
+                "mv": 1, "types": ["Creature"], "land": False, "token": False}
+
+
+def draft_picks(app, draft_id, first, count, time=1000):
+    """`count` picks of a three-pack draft whose first pack holds cards first, first + 1, ..."""
+    for n in range(count):
+        pack, pick = n // 15 + 1, n % 15 + 1
+        app.store.add_pick({"draft_id": draft_id, "event": "CubeDraft_X_20260101", "pack_number": pack,
+                            "pick_number": pick, "picked": [first + n],
+                            "pack": [first + n + k for k in range(16 - pick)], "time": time + n})
+
+
+class BuildTest(unittest.TestCase):
+    def setUp(self):
+        self.app = App("", ":memory:", None, None)
+        self.addCleanup(self.app.store.con.close)
+        self.app.db = Cards()
+
+    def submit(self, grps, time):
+        self.app.store.add_deck({"deck_id": "d", "deck_name": "Draft Deck", "format": "Draft",
+                                 "main": {str(g): 1 for g in grps}, "side": {}, "time": time})
+
+    def test_from_first_picks_to_the_deck_played(self):
+        self.assertIsNone(self.app.build("nope"))
+        draft_picks(self.app, "a", 100, 20)
+        early = self.app.build("a")
+        self.assertEqual((early["picks"], early["complete"], early["time"], early["played"]),
+                         (20, False, 1000, None))
+        self.assertEqual((early["info"], early["deck"]["colors"], early["deck"]["score"]), (None, "W", None))
+        self.assertIsNone(self.app.live()["building"])
+
+        draft_picks(self.app, "a", 100, 45)
+        self.assertTrue(self.app.build("a")["complete"])
+        self.assertEqual(self.app.live()["building"], "a")
+
+        self.submit(range(100, 123), 1100)
+        live = self.app.live()
+        self.assertEqual((live["building"], live["current_draft"]["draft_id"]), (None, "a"))
+        played = self.app.build("a")["played"]
+        self.assertEqual((played["deck_id"], played["deck_name"]), ("d", "Draft Deck"))
+        self.assertEqual(played["same"] + len(played["only_played"]), 23)
+        json.dumps(self.app.build("a"))
+
+    def test_abandoned_and_followed_drafts(self):
+        draft_picks(self.app, "a", 100, 6)
+        self.assertFalse(self.app.build("a")["complete"])
+        draft_picks(self.app, "b", 200, 6, time=2000)
+        self.assertTrue(self.app.build("a")["complete"])  # another draft followed
+        self.assertFalse(self.app.build("b")["complete"])
+        self.assertIsNone(self.app.live()["building"])
+
+    def test_draft_just_begun_or_ended_by_the_tracker(self):
+        draft = self.app.tracker._ensure_draft("a", "CubeDraft_X_20260101")
+        draft.update(pack=[1, 2], pack_number=1, pick_number=1)
+        out = self.app.build("a")
+        self.assertEqual((out["picks"], out["deck"], out["options"], out["complete"]), (0, None, [], False))
+        draft_picks(self.app, "a", 100, 40)  # the last picks are missing from the log
+        draft["picks"], draft["pack"] = self.app.store.picks(), None
+        self.assertTrue(self.app.build("a")["complete"])
+        self.assertEqual(self.app.live()["building"], "a")
+
+    def test_malformed_requests(self):
+        draft_picks(self.app, "a", 100, 20)
+        Handler.app = self.app
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def status(query):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:%d/api/build?%s" % (server.server_port, query)) as f:
+                    return f.status, json.load(f)
+            except urllib.error.HTTPError as e:
+                e.close()
+                return e.code, None
+
+        code, out = status("id=a&colors=UW&in=101,102&out=103")
+        self.assertEqual((code, out["deck"]["colors"], out["in"], out["out"]), (200, "WU", [101, 102], [103]))
+        self.assertEqual(status("id=a&colors=&in=&out=")[0], 200)
+        self.assertEqual(status("id=b")[0], 404)
+        for bad in ("colors=X", "colors=WW", "in=a", "out=1,b"):
+            self.assertEqual(status("id=a&" + bad)[0], 400, bad)
 
 
 if __name__ == "__main__":

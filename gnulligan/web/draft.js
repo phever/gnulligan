@@ -37,7 +37,7 @@ async function renderDraftReplay(root, id, step) {
   const agreed = (n) => judged.filter((x) => x.top.slice(0, n).some((t) => x.picked.some((c) => c.id === t.id))).length;
   root.innerHTML = `
   <div class="live-head"><div><div class="title">Pack ${p.pack} Pick ${p.pick}</div><div class="meta">${esc(d.event || "Draft")} · ${when(d.time)}${d.info ? ` · you took the top pick ${agreed(1)} times and one of the top 3 ${agreed(3)} times in ${judged.length} rated picks` : ""}</div></div>
-    <div class="chips">${go(at - 1, "◀ Back", "Previous pick (←)")}${go(at + 1, "Next ▶", "Next pick (→)")}<a class="pill link" href="#/drafts">All drafts</a></div></div>
+    <div class="chips">${go(at - 1, "◀ Back", "Previous pick (←)")}${go(at + 1, "Next ▶", "Next pick (→)")}<a class="pill link" href="${deckHref(id)}">Deck builder</a><a class="pill link" href="#/drafts">All drafts</a></div></div>
   ${d.info ? credit(d.info) : noRatings(d.fetching)}
   <div class="grid cols-draft">
     <section class="stack">
@@ -58,7 +58,7 @@ async function renderDraftReplay(root, id, step) {
 }
 
 window.addEventListener("keydown", (ev) => {
-  if (state.view !== "drafts" || !state.param || !draftShown || draftShown.id !== state.param || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (state.view !== "drafts" || !state.param || state.param2 === "deck" || !draftShown || draftShown.id !== state.param || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const to = draftShown.at + ({ ArrowLeft: -1, ArrowRight: 1 }[ev.key] || 0);
   if (to === draftShown.at || to < 1 || to > draftShown.last) return;
   ev.preventDefault();

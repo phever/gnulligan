@@ -57,9 +57,11 @@ function when(epoch) {
 // A card's name, showing its picture on hover. The empty title keeps a row's own tooltip off the picture.
 const cardName = (c) => `<span data-card="${esc(c.id ?? c.grp ?? c.name)}" title="">${esc(c.name)}</span>`;
 
+// The stripe that tells a card's color in lists.
+const cardColor = (c) => (c.colors ? (c.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[c.colors]) : "#6f6f6f");
+
 function chip(card, extra = "") {
-  const bar = card.colors ? (card.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[card.colors]) : "#6f6f6f";
-  return `<span class="card-chip${card.land ? " land" : ""}" data-card="${esc(card.id)}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
+  return `<span class="card-chip${card.land ? " land" : ""}" data-card="${esc(card.id)}"><span class="bar" style="background:${cardColor(card)}"></span>${esc(card.name)}${extra}</span>`;
 }
 
 // Links that search published decklists for a constructed opponent's name. Plain links, so
@@ -439,10 +441,10 @@ function renderDraft(d) {
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>
     <div class="panel"><h2>Deck shape</h2>${deckShape(r)}</div>` : ""}
     </section>
-    <section class="panel"><h2>Your picks · ${picked.length}</h2>
+    <section class="stack">${d.draft_id ? deckPanel(d.draft_id, `${picked.length} ${d.fetching} ${JSON.stringify(r?.info)}`) : ""}<div class="panel"><h2>Your picks · ${picked.length}</h2>
       <div class="muted" style="margin-bottom:10px">${Object.entries(counts).map(([k, v]) => `${k === "C" ? "Colorless" : `<span class="pip ${k}" style="width:12px;height:12px;display:inline-block;vertical-align:-1px"></span>`} <span class="num">${v}</span>`).join(" &nbsp; ")}</div>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack_number}p${p.pick_number}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div>
-    </section>
+    </div></section>
   </div>`;
 }
 
@@ -484,6 +486,7 @@ function renderBetween(b) {
 // Between games of a draft: the deck and every game played with it.
 function draftPanels(d) {
   return `<div class="stack">
+    ${d.draft_id ? `<div class="chips"><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder for this draft</a></div>` : ""}
     ${listPanel(d)}
     <section class="panel"><h2>This draft's games · ${tally(d.all.total)}</h2>${gamesTable(d.games, { deck: false })}</section>
   </div>`;
@@ -521,6 +524,7 @@ function renderLive() {
   if (live.game) return renderLiveGame(live.game);
   if (live.between) return renderBetween(live.between) + (live.current_draft ? `<div style="margin-top:16px">${draftPanels(live.current_draft)}</div>` : "");
   if (live.draft) return renderDraft(live.draft);
+  if (live.building) return deckPage(live.building); // picked, not yet submitted
   return renderIdle(live);
 }
 
@@ -769,7 +773,7 @@ async function renderDrafts(root) {
   const s = await getJSON("/api/drafts");
   root.innerHTML = `<div class="grid cols-2">
     <section class="stack">${s.drafts.map((d) => `<div class="panel"><h2>${esc(d.event || "Draft")} · ${when(d.time)} · ${d.picks.length} picks</h2>
-      <a class="pill link" style="margin-bottom:10px" href="${draftHref(d.draft_id)}">▶ Replay draft</a>
+      <div class="chips" style="margin-bottom:10px"><a class="pill link" href="${draftHref(d.draft_id)}">▶ Replay draft</a><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder</a></div>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
     <section class="stack">${s.compare.map(youVsEveryone).join("")}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
       <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
@@ -792,6 +796,7 @@ async function render() {
     if (state.view === "live") root.innerHTML = renderLive();
     else if (state.view === "overview") await renderOverview(root);
     else if (state.view === "decks") await renderDecks(root, state.param, state.param2);
+    else if (state.view === "drafts" && state.param && state.param2 === "deck") renderDeck(root, state.param);
     else if (state.view === "drafts" && state.param) await renderDraftReplay(root, state.param, state.param2);
     else if (state.view === "drafts") await renderDrafts(root);
     else if (state.view === "games") await renderGames(root);
@@ -822,7 +827,11 @@ function connect() {
     renderHeader();
     if (state.view === "live") $("#view").innerHTML = renderLive();
   });
-  es.addEventListener("stats", () => { if (state.view !== "live" && state.view !== "replay") render(); });
+  es.addEventListener("stats", () => {
+    deckEpoch++;
+    if (state.view === "live") syncBuilds();
+    else if (state.view !== "replay") render();
+  });
   es.addEventListener("replay", (ev) => replayGrew(JSON.parse(ev.data)));
   es.onerror = () => {
     const conn = $("#conn");
