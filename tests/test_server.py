@@ -7,7 +7,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from gnulligan import cards, combos, ratings
+from gnulligan import archetypes, cards, combos, ratings
 from gnulligan.server import App, Handler
 
 KEY = ("Powered Cube", "Premier")
@@ -61,6 +61,46 @@ class CombosTest(unittest.TestCase):
                 app.known_combos()
                 app.known_combos()
             self.assertEqual(fetch.call_count, times)
+
+
+class ArchetypesTest(unittest.TestCase):
+    META = {"rules": {"archetypes": [{"name": "Pact", "colored": False, "variants": [], "conditions": [[1, ["main"], ["#1"]]]}],
+                      "fallbacks": [{"name": "Pile", "colored": False, "cards": ["#2"]}], "colors": {"Lands": {}, "NonLands": {}}},
+            "counts": {"Pact": 1}, "decks": 4, "from": "2026-12-01", "to": "2026-12-20"}
+
+    def app(self, *decks):
+        app = App("", ":memory:", None, None)
+        self.addCleanup(app.store.con.close)
+        for key, format, main in decks:
+            app.store.add_deck({"deck_id": key, "deck_name": key, "format": format, "main": main, "side": {}, "time": 100})
+        return app
+
+    def test_groups_and_the_archetype_of_the_version_shown(self):
+        app = self.app(("s", "Standard", {"1": 4}), ("d", "Draft", {"1": 1}))
+        app.store.add_game({"match_id": "m", "game_number": 1, "best_of": 1, "deck_id": "s", "deck": {"2": 4},
+                            "sideboard": {}, "start": 50, "won": True})
+        with mock.patch.object(archetypes, "stale", return_value=False), \
+                mock.patch.object(archetypes, "load", return_value=self.META):
+            summary = app.summary()
+            old = app.deck("s")["versions"][0]["id"]
+            shown = [app.deck(*args)["archetype"] for args in (("s",), ("s", old), ("d",))]
+        self.assertEqual([(g["name"], g["decks"], g["tally"]["wins"]) for g in summary["archetypes"]], [("Pact", ["s"], 1)])
+        self.assertEqual(summary["meta"], {"decks": 4, "from": "2026-12-01", "to": "2026-12-20"})
+        self.assertEqual(shown, [{"name": "Pact", "share": 0.25}, {"name": "Pile", "share": 0}, None])
+
+    def test_downloaded_once_and_only_for_standard_decks(self):
+        for format, times in (("Standard", 1), ("Draft", 0)):
+            app = self.app(("a", format, {"1": 4}))
+            with mock.patch.object(archetypes, "stale", return_value=True), \
+                    mock.patch.object(archetypes, "load", return_value={}), \
+                    mock.patch.object(app, "_fetch_archetypes") as fetch:
+                for _ in range(2):
+                    summary = app.summary()
+                    self.assertIsNone(app.deck("a")["archetype"])
+                self.assertEqual((fetch.call_count, summary["archetypes"], summary["meta"]), (times, [], None))
+                app.archetypes_asked -= 3601  # still old an hour later: try again
+                app.summary()
+                self.assertEqual(fetch.call_count, 2 * times)
 
 
 class LiveDraftTest(unittest.TestCase):

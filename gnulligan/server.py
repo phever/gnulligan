@@ -3,7 +3,7 @@
 Endpoints (all JSON unless noted):
   /                 the dashboard (static files from gnulligan/web)
   /api/live         game or draft in progress, last game, rank, today's record
-  /api/summary      overall record, splits, decks, recent games
+  /api/summary      overall record, splits, decks, Standard decks by meta archetype, recent games
   /api/deck?key=    one deck's versions, record and per-card stats (&version= for one version)
   /api/match?id=    the games of one match, including one being played
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
@@ -31,7 +31,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import cards, combos, deckbuild, logfile, ratings, stats, store, tracker
+from . import archetypes, cards, combos, deckbuild, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
@@ -62,6 +62,8 @@ class App:
         self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
         self.combos = None  # combos.load(), once a deck is built
+        self.archetypes = None  # archetypes.load(), once a Standard deck is shown
+        self.archetypes_asked = -math.inf  # when newer ones were last asked for
         self.refreshed = {}  # (the same, time period) -> when its card data was last asked for
         self.period = self.store.get_meta("card_period")  # one of ratings.PERIODS, or None: public data
         self.level = self.store.get_meta("player_level")
@@ -143,6 +145,24 @@ class App:
                               preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
         if done.returncode == 0:
             self.combos = combos.load()
+            self.stats_version += 1
+
+    def known_archetypes(self):
+        """The Standard archetypes saved so far. Also gets newer ones if they are old, trying at most hourly."""
+        with self.lock:
+            if self.archetypes is None:
+                self.archetypes = archetypes.load()
+            if time.monotonic() - self.archetypes_asked > 3600 and archetypes.stale():
+                self.archetypes_asked = time.monotonic()
+                threading.Thread(target=self._fetch_archetypes, daemon=True).start()
+            return self.archetypes
+
+    def _fetch_archetypes(self):
+        done = subprocess.run([sys.executable, "-m", "gnulligan.archetypes"],
+                              cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
+        if done.returncode == 0:
+            self.archetypes = archetypes.load()
             self.stats_version += 1
 
     def import_card_page(self, key, text):
@@ -388,15 +408,26 @@ class App:
         return state
 
     def summary(self):
-        summary = stats.summary(self.store.games(), self.db, self.text, self.store.decks())
+        saved = self.store.decks()
+        summary = stats.summary(self.store.games(), self.db, self.text, saved)
+        # Someone who only drafts needs no download.
+        standard = any(deck["format"] in archetypes.STANDARD for deck in saved.values())
+        meta = self.known_archetypes() if standard else None
+        summary["archetypes"] = archetypes.group(summary["decks"], saved, self.db, meta) if meta else []
+        summary["meta"] = {k: meta[k] for k in ("decks", "from", "to")} if meta else None
         self._replay_flags(summary["recent"])
         return summary
 
     def deck(self, key, version=None):
-        detail = stats.deck_detail(self.store.games(), key, self.db, self.text, self.store.decks(),
+        saved = self.store.decks()
+        detail = stats.deck_detail(self.store.games(), key, self.db, self.text, saved,
                                    self.store.matches(), version)
         if detail:
             self._replay_flags(detail["games"])
+            standard = key in saved and saved[key]["format"] in archetypes.STANDARD
+            meta = self.known_archetypes() if standard else None
+            detail["archetype"] = archetypes.place(
+                *({c["name"]: c["n"] for c in detail["list"][part]} for part in ("main", "side")), meta) if meta else None
         return detail
 
     def draft(self, draft_id):

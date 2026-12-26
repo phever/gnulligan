@@ -56,6 +56,11 @@ What it keeps, all without any setup:
 - **The current draft.** Between games of a draft, the Live page shows your whole deck and
   sideboard by card type and mana value, with 17Lands' numbers and your own record for each
   card, the mana curve and every game played with the deck.
+- **Meta archetypes.** Standard decks are grouped by archetype, such as Azorius Control, with the
+  group's record and how popular the archetype is. The rules that name a deck are
+  [MTGOFormatData](https://github.com/Badaro/MTGOFormatData)'s; popularity is the archetype's share of the last
+  four weeks' published Magic Online Standard events, leagues aside. If you have Standard decks, gnulligan
+  downloads both from GitHub when its copy is over a week old.
 - **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card
   of the 75 has both, plus how often it was sided in and out.
 - **Replays.** Every game can be stepped through on the Replay page, including the one being

@@ -793,16 +793,35 @@ function listPanel(d) {
   return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", main)}${rest ? `<div class="stack">${rest}</div>` : ""}</div></section>`;
 }
 
+// How popular an archetype is, as a tag. No tag without published decks to go by.
+function metaShare(a) {
+  if (a.share == null) return "";
+  return ` <span class="tag" title="Its share of the decks Magic Online recently published for Standard events">${a.share ? pct(a.share) + " of meta" : "off-meta"}</span>`;
+}
+
+// The Standard decks under their meta archetypes (see gnulligan/archetypes.py), then all other decks.
+function deckGroups(s, row) {
+  const decks = new Map(s.decks.map((d) => [d.key, d]));
+  const groups = s.archetypes.map((a) => `<div class="deck-group"><span><b>${esc(a.name ?? "No known archetype")}</b>${metaShare(a)}</span><span class="num muted">${tally(a.tally)}</span></div>
+    ${a.decks.map((key) => { const d = decks.get(key); decks.delete(key); return row(d); }).join("")}`).join("");
+  const link = (repo, text) => `<a href="https://github.com/${repo}" target="_blank" rel="noreferrer">${text}</a>`;
+  const { meta } = s;
+  const about = `Archetypes as defined by ${link("Badaro/MTGOFormatData", "MTGOFormatData")}.${meta.decks ? ` Meta share is of ${meta.decks.toLocaleString()} decks from Magic Online's Standard events, ${esc(meta.from)} to ${esc(meta.to)}, by way of ${link("Jiliac/MTGODecklistCache", "MTGODecklistCache")}.` : ""}`;
+  return `<h2>Standard decks</h2><div class="note">${about}</div>${groups}
+    ${decks.size ? `<h2 class="deck-others">Other decks</h2>${[...decks.values()].map(row).join("")}` : ""}`;
+}
+
 async function renderDecks(root, key, version) {
   const s = await getJSON("/api/summary");
   if (!key && s.decks.length) key = s.decks[0].key;
-  const list = `<section class="panel decklist"><h2>Decks</h2>${s.decks.map((d) =>
-    `<a href="#/decks/${encodeURIComponent(d.key)}" class="${d.key === key ? "active" : ""}"><span><span class="dn">${esc(d.name)}</span>${d.versions > 1 ? ` <span class="tag">v${d.versions}</span>` : ""}<br><span class="faint" style="font-size:12px">${colorPips(d.colors)} ${esc(d.event || "")}</span></span><span class="num muted">${tally(d)}</span></a>`).join("") || `<div class="faint">No decks yet.</div>`}</section>`;
+  const row = (d) =>
+    `<a href="#/decks/${encodeURIComponent(d.key)}" class="${d.key === key ? "active" : ""}"><span><span class="dn">${esc(d.name)}</span>${d.versions > 1 ? ` <span class="tag">v${d.versions}</span>` : ""}<br><span class="faint" style="font-size:12px">${colorPips(d.colors)} ${esc(d.event || "")}</span></span><span class="num muted">${tally(d)}</span></a>`;
+  const list = `<section class="panel decklist">${s.archetypes.length ? deckGroups(s, row) : `<h2>Decks</h2>${s.decks.map(row).join("") || `<div class="faint">No decks yet.</div>`}`}</section>`;
   if (!key) { root.innerHTML = `<div class="grid cols-side">${list}<div></div></div>`; return; }
   const d = await getJSON("/api/deck?key=" + encodeURIComponent(key) + (version ? "&version=" + encodeURIComponent(version) : ""));
   const rec = d.record;
   root.innerHTML = `<div class="grid cols-side">${list}<div class="stack">
-    <div class="live-head"><div><div class="title">${esc(d.name)} ${colorPips(d.colors)}</div><div class="meta">${esc(d.event || "")}</div></div></div>
+    <div class="live-head"><div><div class="title">${esc(d.name)} ${colorPips(d.colors)}</div><div class="meta">${esc(d.event || "")}${d.archetype?.name ? ` · ${esc(d.archetype.name)}${metaShare(d.archetype)}` : ""}</div></div></div>
     ${versionsPanel(d)}
     ${tiles(rec, d)}
     <section class="panel"><h2>Cards</h2><div id="cards">${cardPanel(d)}</div></section>
