@@ -50,7 +50,9 @@ What it keeps, all without any setup:
   picks so far: what makes it, what stays out and how many of each basic land, in several color
   combinations. Click a card to force it in or out and the rest is rebuilt around it. It stays up
   after the last pick until you submit your deck, and every past draft has its own page that
-  compares the suggestion with what you played.
+  compares the suggestion with what you played. Combos you have every piece of are kept together
+  and named. They come from [Commander Spellbook](https://commanderspellbook.com), whose list
+  gnulligan downloads once a month (36 MB, kept as 1 MB), and a short list of its own.
 - **The current draft.** Between games of a draft, the Live page shows your whole deck and
   sideboard, your record and every game played with it.
 - **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card

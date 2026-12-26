@@ -7,7 +7,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from gnulligan import cards, ratings
+from gnulligan import cards, combos, ratings
 from gnulligan.server import App, Handler
 
 KEY = ("Powered Cube", "Premier")
@@ -52,6 +52,17 @@ class LevelTest(unittest.TestCase):
         self.assertEqual(app.ratings, {KEY: new, ("XXX", "Premier"): None})
 
 
+class CombosTest(unittest.TestCase):
+    def test_downloaded_once_and_only_when_old(self):
+        for stale, times in ((True, 1), (False, 0)):
+            app = App("", ":memory:", None, None)
+            with mock.patch.object(combos, "stale", return_value=stale), mock.patch.object(combos, "load", return_value=[]), \
+                    mock.patch.object(app, "_fetch_combos") as fetch:
+                app.known_combos()
+                app.known_combos()
+            self.assertEqual(fetch.call_count, times)
+
+
 class LiveDraftTest(unittest.TestCase):
     def test_deck_and_its_games_between_games(self):
         app = App("", ":memory:", None, None)
@@ -85,6 +96,7 @@ def draft_picks(app, draft_id, first, count, time=1000):
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.app = App("", ":memory:", None, None)
+        self.app.combos = []  # known already: nothing to download
         self.addCleanup(self.app.store.con.close)
         self.app.db = Cards()
 

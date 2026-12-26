@@ -157,6 +157,8 @@ function basicsLine(deck, before) {
 
 const deckNotes = (deck) => (deck.notes.length ? `<ul class="deck-notes">${deck.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : "");
 
+const deckCombos = (deck) => (deck.combos.length ? `<div class="deck-combos"><h3 title="Known combos you have every piece of, from Commander Spellbook and cube guides">Combos in this deck</h3>${deck.combos.map((c) => `<div>${c.cards.map(cardName).join(" + ")} <span class="muted">${esc(c.what)}</span></div>`).join("")}</div>` : "");
+
 // ---------- the panel beside the pack ----------
 
 function compactRow(r, added) {
@@ -185,6 +187,7 @@ function deckPanel(id, stamp) {
     ${cameOut(diff)}
     <div class="deck-list">${byMana(deck.main).map(([label, rows]) => `<h3>${label} <span class="num">${copies(rows)}</span></h3>${rows.map((r) => compactRow(r, diff.added.has(r.card.id))).join("")}`).join("")}</div>
     ${basicsLine(deck, b.before)}
+    ${deckCombos(deck)}
     ${deckNotes(deck)}
     ${data.side.length ? `<div class="deck-side"><h3>Sideboard <span class="num">${copies(data.side)}</span></h3><div class="chiprow">${data.side.map((r) => sideChip(r, gone.has(r.card.id))).join("")}</div></div>` : ""}
   </section>`;
@@ -241,6 +244,7 @@ function deckPage(id) {
       <section class="panel"><h2>Spells · ${deck.size - deck.lands}</h2>${deckTable(byMana(deck.main.filter((r) => !r.card.land)), "main", rated, diff.added)}</section>
       <div class="stack">
         <section class="panel"><h2>Lands · ${deck.lands}</h2>${basicsLine(deck, b.before)}${lands.length ? deckTable([["", lands]], "main", rated, diff.added) : ""}</section>
+        ${deck.combos.length ? `<section class="panel">${deckCombos(deck)}</section>` : ""}
         <section class="panel"><h2>Mana curve</h2>${curveBars(deck.curve)}</section>
         <section class="panel"><h2>Colors</h2>${sourceTable(deck)}${deckNotes(deck)}</section>
       </div>

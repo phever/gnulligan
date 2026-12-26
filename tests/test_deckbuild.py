@@ -328,6 +328,43 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("Painter's Servant", names(build(db, pool + [servant], ratings_)))
         self.assertIn("Painter's Servant", names(build(db, pool + [servant, stone], ratings_)))
 
+    def test_combo_pieces_are_kept_together(self):
+        db = FakeDB()
+        pool = two_colors(db)
+        key, vault = db.add("Key", "o1", ("Artifact",)), db.add("Vault", "o2", ("Artifact",))
+        ratings_ = rated(db, {**{db.name(g): 0.55 for g in pool}, "Key": 0.53, "Vault": 0.53})
+        combo = [{"names": ("key", "vault"), "what": "Infinite turns", "cheat": None}]
+        self.assertFalse({"Key", "Vault"} & set(names(build(db, pool + [key, vault], ratings_))))
+        deck = build(db, pool + [key, vault], ratings_, combos=combo)["deck"]
+        self.assertEqual([[c["name"] for c in x["cards"]] for x in deck["combos"]], [["Key", "Vault"]])
+        self.assertEqual({r["why"] for r in deck["main"] if r["card"]["name"] == "Key"}, {"combo with Vault"})
+        for more in ({"locks_out": [vault]}, {"locks_out": [key]}):  # half of it is worth nothing extra
+            deck = build(db, pool + [key, vault], ratings_, combos=combo, **more)["deck"]
+            self.assertEqual(deck["combos"], [])
+            self.assertFalse({"Key", "Vault"} & {r["card"]["name"] for r in deck["main"]})
+
+    def test_a_card_put_into_play_needs_no_colors(self):
+        db = FakeDB()
+        pool = two_colors(db)
+        flash, wurm = db.add("Flash", "o1oU", ("Instant",)), db.add("Worldspine Wurm", "o8oGoGoG")
+        ratings_ = rated(db, {db.name(g): 0.55 for g in pool + [flash, wurm]})
+        combo = [{"names": ("flash", "worldspine wurm"), "what": "", "cheat": "worldspine wurm"}]
+        deck = build(db, pool + [flash, wurm], ratings_, colors="WU", combos=combo)["deck"]
+        self.assertTrue({"Flash", "Worldspine Wurm"} <= {r["card"]["name"] for r in deck["main"]})
+        self.assertEqual((deck["splash"], deck["notes"], deck["basics"].get("G")), ("", [], None))
+        for more in ({"locks_out": [flash]}, {"colors": "WR"}):  # nothing left to put it into play
+            deck = build(db, pool + [flash, wurm], ratings_, **{"colors": "WU", "combos": combo, **more})["deck"]
+            self.assertNotIn("Worldspine Wurm", [r["card"]["name"] for r in deck["main"]])
+
+    def test_combo_lands_are_in(self):
+        db = FakeDB()
+        pool = two_colors(db) + [land(db, "Depths"), land(db, "Stage", "C")]
+        ratings_ = rated(db, {db.name(g): 0.55 for g in pool}, played={"Depths": 0.1, "Stage": 0.1})
+        self.assertNotIn("Depths", names(build(db, pool, ratings_)))
+        deck = build(db, pool, ratings_, combos=[{"names": ("depths", "stage"), "what": "", "cheat": None}])["deck"]
+        self.assertTrue({"Depths", "Stage"} <= {r["card"]["name"] for r in deck["main"]})
+        self.assertEqual(deck["size"], 40)
+
     def test_city_of_traitors_only_with_few_colors(self):
         db = FakeDB()
         pool = two_colors(db)

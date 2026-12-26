@@ -304,6 +304,8 @@ button:hover, button.active { background: var(--surface-3); color: var(--text); 
 .deck-basics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 8px 0; }
 .deck-basics .basic { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .deck-basics b { font-size: 16px; }
+.deck-combos { margin-top: 8px; font-size: 13px; }
+.deck-combos h3 { margin: 0 0 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .deck-notes { margin: 8px 0 0; padding-left: 18px; color: #f6d48a; font-size: 12.5px; }
 .deck-side { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .deck-side h3 { margin: 0 0 6px; }

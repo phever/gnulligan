@@ -31,7 +31,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import cards, deckbuild, logfile, ratings, stats, store, tracker
+from . import cards, combos, deckbuild, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
@@ -61,6 +61,7 @@ class App:
         self.text = cards.ClientText(client_text_path)
         self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
+        self.combos = None  # combos.load(), once a deck is built
         self.refreshed = {}  # (the same, time period) -> when its card data was last asked for
         self.period = self.store.get_meta("card_period")  # one of ratings.PERIODS, or None: public data
         self.level = self.store.get_meta("player_level")
@@ -125,6 +126,24 @@ class App:
         self.fetching[key] = {0: "done", ratings.NO_DATA: "none"}.get(done.returncode, "failed")
         self.ratings.pop(key, None)
         self.stats_version += 1
+
+    def known_combos(self):
+        """The combos saved so far; the first call also gets newer ones if they are old."""
+        with self.lock:
+            if self.combos is None:
+                self.combos = combos.load()
+                if combos.stale():
+                    threading.Thread(target=self._fetch_combos, daemon=True).start()
+            return self.combos
+
+    def _fetch_combos(self):
+        # A process of its own, like the ratings: it reads through 800 MB of text.
+        done = subprocess.run([sys.executable, "-m", "gnulligan.combos"],
+                              cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
+        if done.returncode == 0:
+            self.combos = combos.load()
+            self.stats_version += 1
 
     def import_card_page(self, key, text):
         rated = self.ratings.get(key)
@@ -395,7 +414,8 @@ class App:
         fetching = self.fetch_ratings(event)
         rated = self.ratings_for(event)
         pool = [(grp, (p["pick_number"] - 1) * len(p["picked"])) for p in mine for grp in p["picked"]]
-        result = deckbuild.build(pool, self.db, rated, colors, locks_in, locks_out)
+        result = deckbuild.build(pool, self.db, rated, colors, locks_in, locks_out,
+                                 self.known_combos())
 
         saved = self.store.decks()
         built = [(saved[key]["time"] or 0, key) for key, d in stats.deck_drafts(saved, picks, self.db).items()

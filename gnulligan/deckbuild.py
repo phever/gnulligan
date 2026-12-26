@@ -11,7 +11,7 @@ from itertools import combinations
 from math import comb, log
 
 from .cards import WUBRG
-from .ratings import BASICS, rate
+from .ratings import BASICS, _norm, rate
 
 # ---- tuned -------------------------------------------------------------------
 # Measured against the decks of 1500 strong Powered Cube players built from their pools: nonbasic cards
@@ -28,6 +28,10 @@ PLAYED_WEIGHT = 0.15  # worth per unit of "share of its drafters who played it":
 PLAYED_USUAL = 0.65  # the share that counts as average
 NO_DATA = -0.03  # worth of a card without numbers (the cube has none to measure it on)
 PICK_SPREAD = 0.08  # without ratings: worth between the first and the last card of a pack (unmeasured)
+
+COMBO = 0.04  # worth added to each piece of a combo we have all of: of those players play, 41% suggested at 0,
+# 87% here; of those they split up, 18% and 64%; other measures don't move
+COMBOS_SHOWN = 4
 
 # The deck. Picking also by 17Lands' pair table (its top pairs are noise), or for creatures and curve, came
 # no closer to players' decks.
@@ -95,7 +99,7 @@ def _mean_rate(cards):
 class Builder:
     """One pool of picks. Cards are handled as indices into the pool, one per copy."""
 
-    def __init__(self, pool, db, rated, locks_in=(), locks_out=()):
+    def __init__(self, pool, db, rated, locks_in=(), locks_out=(), combos=()):
         """pool: [(grp, cards already gone from the pack when we took it)]."""
         self.db, self.rated = db, rated
         self.grps = [grp for grp, _gone in pool]
@@ -119,6 +123,13 @@ class Builder:
         self.early = [creature and bool(c["mv"] <= 1 or c.get("produces")) for creature, c in
                       zip(self.creature, self.cards)]
         self.names = {c["name"] for c in self.cards}
+        have = {}
+        for i, c in enumerate(self.cards):
+            if i not in self.out:
+                have.setdefault(_norm(c["name"]), i)
+        # Combos we have every piece of: (pieces, the one it puts into play whatever its colors, combo).
+        self.combos = [([have[n] for n in c["names"]], have.get(c["cheat"]), c) for c in combos
+                       if all(n in have for n in c["names"])]
         self.at = [rated.find(grp) if rated else None for grp in self.grps]
         if rated:
             # What the average card's numbers are, in the public data and on a shown period's card page.
@@ -181,10 +192,20 @@ class Builder:
     def penalty(self, i, needs, sources):
         return CAST_WEIGHT * max(0.0, CAST_OK - self.chance(i, needs, sources))
 
+    # ---- combos --------------------------------------------------------
+
+    def cheated(self, colors, among=None):
+        """Cards some combo puts into play for us, so that their own cost doesn't matter."""
+        return {payoff for pieces, payoff, _combo in self.combos if payoff is not None and all(
+            i == payoff or _castable(self.pips[i], colors) and (among is None or i in among) for i in pieces)}
+
+    def complete(self, deck):
+        return [c for c in self.combos if deck.issuperset(c[0])]
+
     # ---- lands ---------------------------------------------------------
 
-    def land_count(self, chosen):
-        cards = [self.cards[i] for i in chosen]
+    def land_count(self, chosen, cheated=()):
+        cards = [self.cards[i] for i in chosen if i not in cheated]
         mean_mv = sum(c["mv"] for c in cards) / len(cards) if cards else 3
         rocks = sum(c.get("rock", False) for c in cards)
         return max(LANDS_MIN, min(LANDS_MAX, int(LAND_BASE + mean_mv - LAND_PER_ROCK * rocks + 0.5)))
@@ -216,17 +237,17 @@ class Builder:
                         out[c] += 1
         return out
 
-    def mana(self, main, colors, chosen, count):
-        """(nonbasic lands, basics, sources) for `count` lands under these spells.
+    def mana(self, main, colors, chosen, count, wanted=()):
+        """(nonbasic lands, basics, sources) for `count` lands under these spells; `wanted` lands always.
 
         Nonbasic lands go by the colors they give, then by how often their drafters play them, which
         says far more about a land than its win rate."""
-        lands = [i for i in self.lands + sorted(self.basic) if i in self.forced]
+        lands = [i for i in self.lands + sorted(self.basic) if i in self.forced or i in wanted]
         usable = [i for i in self.lands if i not in self.out]
         left = []
         for i in usable:
             # City of Traitors is given up at the next land drop: no good to three colors.
-            if i in self.forced or len(main) > 2 and self.cards[i]["name"] == "City of Traitors":
+            if i in lands or len(main) > 2 and self.cards[i]["name"] == "City of Traitors":
                 continue
             could = set(self.cards[i].get("produces", "")) & set(WUBRG)
             could |= set((self.cards[i].get("fetches") or {}).get("types", ""))
@@ -304,38 +325,49 @@ class Builder:
         """The best deck of main colors `main`, splashing `splash`."""
         colors = set(main + splash)
         for i in self.spells:  # locked cards bring their colors along
-            if i in self.forced and not _castable(self.pips[i], colors):
+            if i in self.forced and i not in self.cheated(colors) and not _castable(self.pips[i], colors):
                 way = min(self.pips[i], key=lambda way: sum(not set(pip) & colors for pip in way))
                 for pip in way:
                     if not set(pip) & colors:
                         colors.add(pip[0])
         colors = _colors(colors)
         forced = [i for i in self.spells if i in self.forced]
+        cheated = self.cheated(colors)
         splashed = set()  # candidates that only the splash lets us cast
         free = []
         for i in self.spells:
             if i in self.forced or i in self.out:
                 continue
-            if _castable(self.pips[i], main):
+            if i in cheated or _castable(self.pips[i], main):
                 free.append(i)
             elif splash and not self.early[i] and self.worth(i, main) >= 0 and any(
                     sum(not set(pip) & set(main) for pip in way) <= 1 and _castable([way], main + splash)
                     for way in self.pips[i]):
                 free.append(i)
                 splashed.add(i)
-        cast = {i: self.needs(i, main, colors) for i in free + forced}
+        cast = {i: [Counter()] if i in cheated else self.needs(i, main, colors) for i in free + forced}
+        able = {*cast, *self.lands}
+        bonus = {i: COMBO for pieces, *_ in self.complete(able) for i in pieces}
         sources = {c: 17 // len(main) + 1 if c in main else MIN_SPLASH if c in colors else 0 for c in WUBRG}
 
         chosen = forced
         for _ in range(2):  # choose for guessed sources, then again for the ones the mana base gives
-            value = {i: self.worth(i, main) - self.penalty(i, cast[i], sources) for i in cast}
-            count = self.land_count(chosen or free)
+            value = {i: self.worth(i, main) + bonus.get(i, 0) - self.penalty(i, cast[i], sources) for i in cast}
+            for _ in range(2):
+                count = self.land_count(chosen or free, cheated)
+                chosen = self.choose(forced, free, splashed, value, DECK - count)
+                # What would put these into play didn't make the deck.
+                stuck = [i for i in chosen if i in cheated and i not in self.cheated(colors, chosen)
+                         and not _castable(self.pips[i], main)]
+                free = [i for i in free if i not in stuck]
+                chosen = [i for i in chosen if i not in stuck or i in self.forced]
             chosen = self.choose(forced, free, splashed, value, DECK - count)
-            count = self.land_count(chosen)
-            chosen = self.choose(forced, free, splashed, value, DECK - count)
-            lands, basics, sources = self.mana(main, colors, chosen, count)
+            wanted = {i for pieces, *_ in self.complete({*chosen, *self.lands}) for i in pieces} & set(self.lands)
+            lands, basics, sources = self.mana(main, colors, chosen, count, wanted)
 
-        value = {i: self.worth(i, main) - self.penalty(i, cast[i], sources) for i in chosen}
+        combos = self.complete({*chosen, *lands})
+        bonus = {i: COMBO for pieces, *_ in combos for i in pieces}
+        value = {i: self.worth(i, main) + bonus.get(i, 0) - self.penalty(i, cast[i], sources) for i in chosen}
         slots = max(DECK - count, 1)
         # Locked lands beyond the usual number fill spell slots too.
         missing = max(0, DECK - len(chosen) - max(count, len(lands) + sum(basics.values())))
@@ -344,7 +376,9 @@ class Builder:
         score += (self.page if self.rated.chosen else self.public) if self.rated else 0.5
         return {"main": main, "splash": _colors(set(colors) - set(main)), "score": score, "spells": chosen,
                 "lands": lands, "basics": basics, "sources": sources, "cast": cast, "missing": missing,
-                "playables": sum(i not in self.out and _castable(self.pips[i], colors) for i in self.spells)}
+                "combos": combos, "cheated": cheated,
+                "playables": sum(i not in self.out and (i in cheated or _castable(self.pips[i], colors))
+                                 for i in self.spells)}
 
     def choose(self, forced, free, splashed, value, slots):
         """The locked cards, then the best of `free` up to `slots` spells."""
@@ -370,7 +404,8 @@ class Builder:
         for color in WUBRG:
             if color not in main:
                 splashed = self.solve(main, color)
-                uses = any(not _castable(self.pips[i], main) for i in splashed["spells"] if i not in self.forced)
+                uses = any(not _castable(self.pips[i], main) for i in splashed["spells"]
+                           if i not in self.forced and i not in splashed["cheated"])
                 if uses and splashed["score"] > result["score"]:
                     result = splashed
         result["score"] = base  # a splash makes the deck better, not these colors the better choice
@@ -436,6 +471,9 @@ class Builder:
         def why_in(i):
             if i in self.forced:
                 return "locked in"
+            for pieces, *_ in r["combos"]:
+                if i in pieces:
+                    return "combo with " + " and ".join(self.cards[j]["name"] for j in pieces if j != i)
             if self.cards[i]["land"]:
                 return ""
             if not _castable(self.pips[i], main):
@@ -513,16 +551,18 @@ class Builder:
             "lands": len(r["lands"]) + sum(basics.values()), "creatures": creatures,
             "rocks": sum(self.cards[i].get("rock", False) for i in chosen), "curve": curve,
             "sources": {c: r["sources"][c] for c in colors}, "pips": pips, "notes": notes,
+            "combos": [{"cards": [self.cards[i] for i in pieces], "what": combo["what"]}
+                       for pieces, _payoff, combo in r["combos"][:COMBOS_SHOWN]],
         }, side
 
     def score(self, r):
         return round(r["score"], 4) if self.rated else None
 
 
-def build(pool, db, rated=None, colors=None, locks_in=(), locks_out=()):
+def build(pool, db, rated=None, colors=None, locks_in=(), locks_out=(), combos=()):
     """{"options", "deck", "side", "in", "out"} for picks given as [(grp, cards gone from the pack before it)].
-    colors: the main colors to show, or None for the best. Locks are grpIds, once per copy."""
-    b = Builder(pool, db, rated, locks_in, locks_out)
+    colors: the main colors to show, or None for the best. Locks are grpIds, once per copy. combos: combos.load()."""
+    b = Builder(pool, db, rated, locks_in, locks_out, combos)
     out = {"options": [], "deck": None, "side": [], "in": [b.grps[i] for i in sorted(b.forced)],
            "out": [b.grps[i] for i in sorted(b.out)]}
     if len(pool) < MIN_PICKS:
