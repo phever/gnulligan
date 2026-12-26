@@ -15,7 +15,7 @@ const FATES = [
 function draftPack(p) {
   const hasChance = p.cards.some((c) => c.chance != null);
   const row = (c) => `<tr${c.fate === "gone" ? ` class="dim"` : ""}><td style="width:90px">${mana(c.card.mana)}</td>
-    <td>${esc(c.card.name)}${c.took_later ? ` <span class="tag">you took it at pick ${p.back_at}</span>` : ""}</td>
+    <td>${cardName(c.card)}${c.took_later ? ` <span class="tag">you took it at pick ${p.back_at}</span>` : ""}</td>
     <td class="muted">${esc(c.card.types.join(" "))}</td>
     ${hasChance ? `<td class="r num">${pct(c.chance, 0)}</td>` : ""}</tr>`;
   const groups = FATES.map(([fate, label]) => [label(p), p.cards.filter((c) => c.fate === fate)]).filter(([, cards]) => cards.length);
@@ -37,15 +37,15 @@ async function renderDraftReplay(root, id, step) {
   const agreed = (n) => judged.filter((x) => x.top.slice(0, n).some((t) => x.picked.some((c) => c.id === t.id))).length;
   root.innerHTML = `
   <div class="live-head"><div><div class="title">Pack ${p.pack} Pick ${p.pick}</div><div class="meta">${esc(d.event || "Draft")} · ${when(d.time)}${d.info ? ` · you took the top pick ${agreed(1)} times and one of the top 3 ${agreed(3)} times in ${judged.length} rated picks` : ""}</div></div>
-    <div class="chips">${go(at - 1, "◀ Back", "Previous pick (←)")}${go(at + 1, "Next ▶", "Next pick (→)")}<a class="pill link" href="#/drafts">All drafts</a></div></div>
+    <div class="chips">${go(at - 1, "◀ Back", "Previous pick (←)")}${go(at + 1, "Next ▶", "Next pick (→)")}<a class="pill link" href="${deckHref(id)}">Deck builder</a><a class="pill link" href="#/drafts">All drafts</a></div></div>
   ${d.info ? credit(d.info) : noRatings(d.fetching)}
   <div class="grid cols-draft">
     <section class="stack">
-      ${odd ? `<div class="notice">Arena logged ${esc(p.picked.map((c) => c.name).join(", "))} as this pick, but it wasn't in the pack, so the real pick isn't known.</div>` : ""}
+      ${odd ? `<div class="notice">Arena logged ${p.picked.map(cardName).join(", ")} as this pick, but it wasn't in the pack, so the real pick isn't known.</div>` : ""}
       ${p.first_seen ? `<div class="panel"><h2>Since you saw this pack at pick ${p.first_seen}</h2><div class="note">The other drafters took these ${p.gone_since.length} cards:</div>
         <div class="chips">${p.gone_since.map((c) => chip(c)).join("")}</div></div>` : ""}
       ${d.info && p.cards.length ? topPicks(p.top, p.cards.map((c) => c.card), new Set(p.cards.filter((c) => c.rated).map((c) => c.card.id)), d.info, p.picked.map((c) => c.id)) : ""}
-      <div class="panel"><h2>The pack · ${p.cards.length} cards</h2>${p.cards.length ? draftPack(p) : `<div class="faint">This pack isn't in Arena's log. You took ${esc(p.picked.map((c) => c.name).join(", "))}.</div>`}</div>
+      <div class="panel"><h2>The pack · ${p.cards.length} cards</h2>${p.cards.length ? draftPack(p) : `<div class="faint">This pack isn't in Arena's log. You took ${p.picked.map(cardName).join(", ")}.</div>`}</div>
     </section>
     <section class="panel"><h2>Picks</h2><div class="scroll"><table><tbody>${d.picks.map((x, i) => {
       const wheeled = x.cards.filter((c) => c.fate === "wheeled").length;
@@ -58,7 +58,7 @@ async function renderDraftReplay(root, id, step) {
 }
 
 window.addEventListener("keydown", (ev) => {
-  if (state.view !== "drafts" || !state.param || !draftShown || draftShown.id !== state.param || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (state.view !== "drafts" || !state.param || state.param2 === "deck" || !draftShown || draftShown.id !== state.param || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const to = draftShown.at + ({ ArrowLeft: -1, ArrowRight: 1 }[ev.key] || 0);
   if (to === draftShown.at || to < 1 || to > draftShown.last) return;
   ev.preventDefault();

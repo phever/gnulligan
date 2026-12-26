@@ -27,7 +27,7 @@ from multiprocessing import Pool
 from operator import itemgetter
 
 from . import cards, paths
-from .stats import seats_of
+from .stats import BASICS, seats_of
 
 SOURCE = "https://www.17lands.com/public_datasets"
 INDEX = "https://www.17lands.com/api/public_datasets"
@@ -45,7 +45,6 @@ VERSION = 2  # of the ratings file
 NO_DATA = 3  # exit code when 17Lands has nothing for a set
 OLD_NAMES = {"user_match_win_rate_bucket": "user_game_win_rate_bucket",
              "user_n_matches_bucket": "user_n_games_bucket"}
-BASICS = {"Plains", "Island", "Swamp", "Mountain", "Forest"}
 LEVELS = (0, 0.5, 0.52, 0.54, 0.56, 0.58, 0.6, 0.62, 0.64)  # least win rate of the players counted
 DEFAULT_LEVEL = 0.6
 LEVEL_GAMES = 50  # above level 0, only players with this many games: a few games say little
@@ -727,6 +726,20 @@ class Ratings:
         """The n best rows, best first, as [{"id": card, **row}]."""
         rows = self.rows(*args)
         return [{"id": g, **rows[g]} for g in sorted(rows, key=lambda g: -rows[g]["strong"])[:n]]
+
+    def deck(self, main, side):
+        """The numbers of a finished deck's cards; "in_colors" is for the main deck's two main colors."""
+        colors = self._main_colors(main)
+        rows = {}
+        for grp in {*main, *side}:
+            i = self.find(grp)
+            if i is not None:
+                c = self.cards[i]
+                rows[grp] = {**{k: rate(c[k]) for k in ("gih", "oh", "gd", "gns")},
+                             "in_colors": rate(c["by_colors"].get(colors, [0, 0])) if colors else None,
+                             "ata": c["ata"], "alsa": c["alsa"], "played": c["played"],
+                             "imported": i >= self.first_new and not self.chosen}
+        return {"info": self.info, "main": colors, "cards": rows}
 
     def _main_colors(self, picks):
         """Our two most picked colors, once there are a few picks to go by."""

@@ -46,11 +46,23 @@ What it keeps, all without any setup:
   with it. Each different 75 you play is a version (v1, v2, …) with its own record and a list
   of what changed; going back to an old list goes back to that version. Other printings of
   a card don't make a new version, and neither does sideboarding.
+- **Deck builder.** From the twelfth pick on, the Live page shows a 40-card deck built from your
+  picks so far: what makes it, what stays out and how many of each basic land, in several color
+  combinations. Click a card to force it in or out and the rest is rebuilt around it. It stays up
+  after the last pick until you submit your deck, and every past draft has its own page that
+  compares the suggestion with what you played. Combos you have every piece of are kept together
+  and named. They come from [Commander Spellbook](https://commanderspellbook.com), whose list
+  gnulligan downloads once a month (36 MB, kept as 1 MB), and a short list of its own.
+- **The current draft.** Between games of a draft, the Live page shows your whole deck and
+  sideboard by card type and mana value, with 17Lands' numbers and your own record for each
+  card, the mana curve and every game played with the deck.
 - **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card
   of the 75 has both, plus how often it was sided in and out.
 - **Replays.** Every game can be stepped through on the Replay page, including the one being
   played: it follows the game live, and you can go back and return to the live position.
   Keys: ←/→ step, ↑/↓ turn, space plays. A replay shows only what Arena showed you.
+- **Card pictures.** Hover over a card's name to see it. Your browser loads the picture from
+  [Scryfall](https://scryfall.com) at that moment.
 
 ## Planned
 

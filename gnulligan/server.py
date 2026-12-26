@@ -9,6 +9,9 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  /api/build?id=    decks to build from a draft's picks so far; &colors=UB picks the main colors,
+                    &in= and &out= (grpIds, repeated per copy) lock cards in or out
+  /api/images?card= where Scryfall has a card's picture (GrpId or name), best address first
   POST /api/period?name= show 17Lands' card data for a time period; without a name, the public data
   POST /api/refresh?set= get a set's current card data from 17Lands (one request) and add it
   POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
@@ -28,11 +31,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import cards, logfile, ratings, stats, store, tracker
+from . import cards, combos, deckbuild, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
 
@@ -58,6 +61,7 @@ class App:
         self.text = cards.ClientText(client_text_path)
         self.ratings = {}  # 17Lands set and kind of draft -> Ratings, or None if not built yet
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
+        self.combos = None  # combos.load(), once a deck is built
         self.refreshed = {}  # (the same, time period) -> when its card data was last asked for
         self.period = self.store.get_meta("card_period")  # one of ratings.PERIODS, or None: public data
         self.level = self.store.get_meta("player_level")
@@ -123,6 +127,24 @@ class App:
         self.ratings.pop(key, None)
         self.stats_version += 1
 
+    def known_combos(self):
+        """The combos saved so far; the first call also gets newer ones if they are old."""
+        with self.lock:
+            if self.combos is None:
+                self.combos = combos.load()
+                if combos.stale():
+                    threading.Thread(target=self._fetch_combos, daemon=True).start()
+            return self.combos
+
+    def _fetch_combos(self):
+        # A process of its own, like the ratings: it reads through 800 MB of text.
+        done = subprocess.run([sys.executable, "-m", "gnulligan.combos"],
+                              cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL)
+        if done.returncode == 0:
+            self.combos = combos.load()
+            self.stats_version += 1
+
     def import_card_page(self, key, text):
         rated = self.ratings.get(key)
         if rated is None:
@@ -145,15 +167,17 @@ class App:
     def set_period(self, period):
         self.period = period
         self.store.set_meta("card_period", period)
-        for key in [k for k, r in list(self.ratings.items()) if r]:
-            self._load_ratings(key)
-        self.stats_version += 1
+        self._reload_ratings()
 
     def set_level(self, level):
         self.level = level
         self.store.set_meta("player_level", level)
-        for r in filter(None, list(self.ratings.values())):
-            r.set_level(level)
+        self._reload_ratings()
+
+    def _reload_ratings(self):
+        # Fresh objects: a request on another thread keeps reading the old ones.
+        for key in [k for k, r in list(self.ratings.items()) if r]:
+            self._load_ratings(key)
         self.stats_version += 1
 
     def _on_pick(self, pick):
@@ -283,10 +307,20 @@ class App:
             })
         return detail
 
+    def _tracked_draft(self):
+        """(id, event, whether it is over) of the draft the tracker saw last. Call with the lock."""
+        draft = self.tracker.draft
+        if draft is None:
+            return None, None, False
+        return draft["draft_id"], draft["event"], draft["pack"] is None and bool(draft["picks"])
+
     def live(self):
         with self.lock:
             state = self.tracker.live()
+            tracked, _event, over = self._tracked_draft()
         games = self.store.games()
+        saved, picks = self.store.decks(), self.store.picks()
+        state["building"] = stats.building_draft(picks, saved, games, self.db, tracked if over else None)
         state["ready"] = self.ready
         state["error"] = self.error
         state["log_dir"] = self.log_dir
@@ -314,6 +348,7 @@ class App:
             vid = stats.version_id(game["registered"]["main"], game["registered"]["side"], self.db)
             game["version"] = next((v["number"] for v in versions if v["id"] == vid), None)
             game["boarded"] = stats.list_changes(game["registered"]["main"], game["deck"], self.db)
+            game["companion"] = [self.card(g) for g in game["registered"].get("companion", {})]
             game["match_opp_seen"] = [self.card(g) for g in game["match_opp_seen"]]
             del game["deck"], game["remaining"], game["registered"]
         if state["between"]:
@@ -329,6 +364,20 @@ class App:
             draft["pack"] = [self.card(g) for g in draft["pack"]]
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
                               for p in draft["picks"]]
+        state["current_draft"] = None
+        if not game and not draft:
+            key = stats.current_draft(games, saved, picks)
+            detail = self.deck(key) if key else None
+            if detail:
+                draft_id = stats.deck_drafts({key: saved[key]}, picks, self.db).get(key)
+                event = next((p.get("event") for p in picks if p["draft_id"] == draft_id), None) or next(
+                    (g.get("event_id") for g in reversed(games) if stats.deck_key(g) == key), None)
+                rated = self.ratings_for(event)
+                # While old logs are read, each old draft looks current for a moment: get nothing for those.
+                fetching = self.fetch_ratings(event) if self.ready else "working"
+                detail.update(draft_id=draft_id, fetching=fetching, ratings=rated and rated.deck(
+                    *([c["id"] for c in detail["list"][part] for _ in range(c["n"])] for part in ("main", "side"))))
+            state["current_draft"] = detail
         if state["last_game"]:
             state["last_game"] = stats.game_row(state["last_game"], self.db, self.text)
             self._replay_flags([state["last_game"]])
@@ -358,6 +407,36 @@ class App:
         fetching = self.fetch_ratings(event)
         detail = stats.draft_replay(picks, self.db, self.text, self.ratings_for(event))
         return {**detail, "fetching": fetching}
+
+    def build(self, draft_id, colors=None, locks_in=(), locks_out=()):
+        """Deck suggestions for a draft, or None if there is no such draft."""
+        picks = self.store.picks()
+        drafts = stats.drafts_picks(picks)
+        with self.lock:
+            tracked, event, over = self._tracked_draft()
+        mine = drafts.get(draft_id, [])
+        if not mine and tracked != draft_id:
+            return None
+        event = mine[0].get("event") if mine else event
+        fetching = self.fetch_ratings(event)
+        rated = self.ratings_for(event)
+        pool = [(grp, (p["pick_number"] - 1) * len(p["picked"])) for p in mine for grp in p["picked"]]
+        result = deckbuild.build(pool, self.db, rated, colors, locks_in, locks_out,
+                                 self.known_combos())
+
+        saved = self.store.decks()
+        built = [(saved[key]["time"] or 0, key) for key, d in stats.deck_drafts(saved, picks, self.db).items()
+                 if d == draft_id]
+        played = None
+        if result["deck"] and built:
+            key = max(built)[1]
+            played = {"deck_id": key, "deck_name": self.text.deck_name(saved[key]["deck_name"]),
+                      **deckbuild.compare(result["deck"], saved[key]["main"], self.db)}
+        complete = bool(mine) and bool(built or draft_id != list(drafts)[-1] or stats.all_picked(mine)
+                                       or (over and tracked == draft_id))
+        return {"draft_id": draft_id, "event": self.text.event_name(event),
+                "time": mine[0].get("time") if mine else None, "picks": len(pool), "complete": complete,
+                "info": rated.info if rated else None, "fetching": fetching, "played": played, **result}
 
     def drafts(self):
         drafts = stats.drafts(self.store.picks(), self.db, self.text)
@@ -407,8 +486,21 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/draft":
             detail = app.draft(query.get("id", [""])[0])
             return self._json(detail, 200 if detail else 404)
+        if url.path == "/api/build":
+            query = parse_qs(url.query, keep_blank_values=True)
+            colors = query.get("colors", [""])[0]
+            try:
+                if len(set(colors)) != len(colors) or set(colors) - set(cards.WUBRG):
+                    raise ValueError
+                locks = [[int(x) for x in query.get(k, [""])[0].split(",") if x] for k in ("in", "out")]
+            except ValueError:
+                return self._json({"error": "colors are letters of WUBRG, in and out are card ids"}, 400)
+            built = app.build(query.get("id", [""])[0], colors or None, *locks)
+            return self._json(built, 200 if built else 404)
         if url.path == "/api/drafts":
             return self._json(app.drafts())
+        if url.path == "/api/images":
+            return self._json(app.db.image_urls(query.get("card", [""])[0]))
         if url.path == "/api/stream":
             return self._stream()
         return self._static(url.path)

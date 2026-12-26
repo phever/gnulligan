@@ -54,9 +54,14 @@ function when(epoch) {
   return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
 }
 
+// A card's name, showing its picture on hover. The empty title keeps a row's own tooltip off the picture.
+const cardName = (c) => `<span data-card="${esc(c.id ?? c.grp ?? c.name)}" title="">${esc(c.name)}</span>`;
+
+// The stripe that tells a card's color in lists.
+const cardColor = (c) => (c.colors ? (c.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[c.colors]) : "#6f6f6f");
+
 function chip(card, extra = "") {
-  const bar = card.colors ? (card.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[card.colors]) : "#6f6f6f";
-  return `<span class="card-chip${card.land ? " land" : ""}" title="${esc(card.types.join(" "))}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
+  return `<span class="card-chip${card.land ? " land" : ""}" data-card="${esc(card.id)}"><span class="bar" style="background:${cardColor(card)}"></span>${esc(card.name)}${extra}</span>`;
 }
 
 // Links that search published decklists for a constructed opponent's name. Plain links, so
@@ -92,6 +97,56 @@ function showTip(html, ev) {
   tip.style.top = ev.clientY + 14 + "px";
 }
 function hideTip() { tip.classList.remove("on"); }
+
+// ---------- card pictures ----------
+
+const pic = $("#card-pic");
+const picUrls = new Map(); // card -> its addresses at Scryfall, the working one first once known
+let picFor = null; // the element whose card is showing or about to
+
+function hidePic() {
+  picFor = null;
+  pic.classList.remove("on");
+}
+
+async function showPic(el) {
+  const card = el.dataset.card;
+  picFor = el;
+  pic.classList.remove("on");
+  // Passing over a list shouldn't ask Scryfall for every card in it.
+  await new Promise((done) => setTimeout(done, 120));
+  if (picFor !== el) return;
+  try {
+    if (!picUrls.has(card)) picUrls.set(card, await getJSON("/api/images?card=" + encodeURIComponent(card)));
+  } catch (err) {
+    return; // the server is gone, which the header says
+  }
+  if (picFor !== el) return;
+  const urls = picUrls.get(card);
+  let i = 0;
+  pic.onerror = () => { if (++i < urls.length) pic.src = urls[i]; };
+  pic.onload = () => {
+    picUrls.set(card, urls.slice(i));
+    const at = el.getBoundingClientRect();
+    const right = at.right + 12, left = at.left - pic.offsetWidth - 12;
+    pic.style.left = (right + pic.offsetWidth + 8 <= window.innerWidth ? right : Math.max(8, left)) + "px";
+    pic.style.top = Math.max(8, Math.min(at.top - 40, window.innerHeight - pic.offsetHeight - 8)) + "px";
+    pic.classList.add("on");
+  };
+  pic.src = urls[0];
+}
+
+document.addEventListener("mouseover", (ev) => {
+  const el = ev.target.closest("[data-card]");
+  if (el === picFor) return;
+  if (el && picFor && !picFor.isConnected && el.dataset.card === picFor.dataset.card && pic.classList.contains("on")) {
+    picFor = el; // the page was redrawn under the pointer: leave the picture up
+    return;
+  }
+  if (el?.dataset.card) showPic(el);
+  else hidePic();
+});
+document.documentElement.addEventListener("mouseleave", hidePic);
 
 // ---------- header ----------
 
@@ -135,7 +190,7 @@ function renderLiveGame(g) {
   const spells = lib.filter((r) => !r.land), lands = lib.filter((r) => r.land);
   const libRows = (rows) => rows.map((r) => `
     <tr class="${r.left ? "" : "dim"}">
-      <td>${mana(r.mana)}</td><td>${esc(r.name)}</td>
+      <td>${mana(r.mana)}</td><td>${cardName(r)}</td>
       <td class="r num">${r.left}<span class="faint">/${r.total}</span></td>
       <td class="r"><div class="prob"><span class="num">${pct(r.p1, 0)}</span><span class="track"><i style="width:${(r.p1 * 100).toFixed(1)}%"></i></span></div></td>
       <td class="r num muted">${pct(r.p3, 0)}</td>
@@ -161,6 +216,7 @@ function renderLiveGame(g) {
     <section class="panel">
       <h2>Library · <span class="num">${g.library ?? "?"}</span> cards · <span class="num">${landsLeft}</span> lands</h2>
       ${g.unknown_out ? `<div class="notice" style="margin-bottom:10px">${g.unknown_out} card${g.unknown_out > 1 ? "s" : ""} left the library unseen (face down, or a message Arena summarized), so the counts below are approximate.</div>` : ""}
+      ${g.companion.length ? `<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span class="muted">Companion</span>${g.companion.map((c) => chip(c)).join("")}</div>` : ""}
       <div class="scroll"><table class="lib">
         <thead><tr><th></th><th>Card</th><th class="r">Left</th><th class="r">Next draw</th><th class="r">In 3</th></tr></thead>
         <tbody>${libRows(spells)}${lands.length ? `<tr><td colspan="5" class="faint" style="padding-top:12px">Lands</td></tr>` + libRows(lands) : ""}</tbody>
@@ -242,12 +298,12 @@ const periodName = (p) => p.toLowerCase().split("_").map((w) => w[0].toUpperCase
 const pageLink = (i, text) => `<a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">${text}</a>`;
 
 // What the numbers are, then what can be done about them.
-function credit(i) {
+function credit(i, picking = true) {
   const chosen = i.periods.find((p) => p.name === i.period);
   const publicData = `<a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}`;
   const gap = i.imported && Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : "";
   const about = i.shown
-    ? `Win rates and pick timing are from 17Lands' ${pageLink(i, "card data page")} for ${esc(periodName(i.period))}, as of ${esc(chosen.date)}, and count all players. The rest uses ${publicData}. "Would take" follows the player win rate and is nudged by the newer numbers.`
+    ? `Win rates and pick timing are from 17Lands' ${pageLink(i, "card data page")} for ${esc(periodName(i.period))}, as of ${esc(chosen.date)}, and count all players. The rest uses ${publicData}.${picking ? ` "Would take" follows the player win rate and is nudged by the newer numbers.` : ""}`
     : `Card data from ${publicData}. ${i.imported
       ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' ${pageLink(i, "card data page")}, as of ${esc(i.imported.date)}. Their win rates count all players${gap}.`
       : `Cards added since show "no data"; 17Lands' ${pageLink(i, "card data page")} can fill them in.`}`;
@@ -305,7 +361,7 @@ function topPicks(top, pack, rated, info, took = []) {
     const c = cards.get(r.id);
     const drawn = r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null;
     return `<div class="top-pick${took.includes(r.id) ? " on" : ""}">
-      <div class="tp-head"><span class="muted num">${i + 1}</span><b>${esc(c.name)}</b>${mana(c.mana)}</div>
+      <div class="tp-head"><span class="muted num">${i + 1}</span><b>${cardName(c)}</b>${mana(c.mana)}</div>
       ${r.imported ? `<div><span class="tag">card page</span></div>` : ""}
       <div class="muted">${esc(c.types.join(" "))}${r.in_colors && r.off.length ? ` · <span class="tag">off-color</span>` : ""}${took.includes(r.id) ? ` · <span class="tag">you took it</span>` : ""}</div>
       <div class="tp-share"><b class="num">${pct(r.strong, 0)}</b> <span class="muted">of ${players(info)} would take it</span></div>
@@ -319,7 +375,7 @@ function topPicks(top, pack, rated, info, took = []) {
         ${r.wheel.p == null ? "" : line("Wheels", pct(r.wheel.p, 0))}
         ${line("Makes the deck", pct(r.played, 0))}
       </div>
-      ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${esc(name)} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
+      ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${cardName({ name })} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
     </div>`;
   };
   return `<div class="panel"><h2>Top picks</h2>
@@ -352,7 +408,7 @@ function packTable(pack, ratings) {
   return `<div class="scroll"><table><thead><tr><th></th><th>Card</th>${cols.map(([key, label, about]) => `<th class="r sortable${key === (state.draftSort || "strong") ? " sorted" : ""}" data-dsort="${key}" title="${esc(about)}">${label}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((c) => {
       const r = ratings.cards[c.id];
-      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
+      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
@@ -380,16 +436,16 @@ function renderDraft(d) {
   ${r?.bots ? `<div class="notice" style="margin-bottom:16px">These numbers come from drafts between people. Bots pick differently, so wheel chances are left out and pick timing is only a rough guide.</div>` : ""}
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
     <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info) : ""}<div class="panel"><h2>Current pack · ${pack.length} cards</h2>
-      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
+      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>
     <div class="panel"><h2>Deck shape</h2>${deckShape(r)}</div>` : ""}
     </section>
-    <section class="panel"><h2>Your picks · ${picked.length}</h2>
+    <section class="stack">${d.draft_id ? deckPanel(d.draft_id, `${picked.length} ${d.fetching} ${JSON.stringify(r?.info)}`) : ""}<div class="panel"><h2>Your picks · ${picked.length}</h2>
       <div class="muted" style="margin-bottom:10px">${Object.entries(counts).map(([k, v]) => `${k === "C" ? "Colorless" : `<span class="pip ${k}" style="width:12px;height:12px;display:inline-block;vertical-align:-1px"></span>`} <span class="num">${v}</span>`).join(" &nbsp; ")}</div>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack_number}p${p.pick_number}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div>
-    </section>
+    </div></section>
   </div>`;
 }
 
@@ -402,7 +458,7 @@ function youVsEveryone(c) {
     <tbody>${Object.entries(c.groups).map(([k, g]) => `<tr><td>${about[k]}</td><td class="r num">${g.picks}</td><td class="r num">${pct(g.wr)} <span class="n">${g.games}</span></td><td class="r num">${pct(g.usual)}</td></tr>`).join("")}</tbody></table>
     <div class="note" style="margin-top:8px">The small numbers count each card seen in each game, so one game counts several times.</div>
     <div class="scroll" style="max-height:420px"><table><thead><tr><th></th><th>Card</th><th class="r">Your pick</th><th class="r">Theirs</th><th class="r">Earlier by</th><th class="r">Your games</th><th class="r">Their win rate</th></tr></thead>
-    <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${esc(x.name)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
+    <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${cardName(x)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
 
 window.addEventListener("click", (ev) => {
@@ -414,7 +470,7 @@ window.addEventListener("click", (ev) => {
 
 const replayHref = (g) => `#/replay/${encodeURIComponent(g.match_id)}/${g.game_number}`;
 const score = (won) => `${won.filter((w) => w === true).length}–${won.filter((w) => w === false).length}`;
-const changes = (list) => list.map((c) => `<span class="change ${c.n > 0 ? "in" : "out"}">${c.n > 0 ? "+" : "−"}${Math.abs(c.n)} ${esc(c.name)}</span>`).join(" ");
+const changes = (list) => list.map((c) => `<span class="change ${c.n > 0 ? "in" : "out"}">${c.n > 0 ? "+" : "−"}${Math.abs(c.n)} ${cardName(c)}</span>`).join(" ");
 
 // Between games of a match: what the opponent has shown, for sideboarding.
 function renderBetween(b) {
@@ -424,14 +480,84 @@ function renderBetween(b) {
     <div class="chips">${deckSearch(b)}<a class="pill link" href="${replayHref(b)}">▶ Replay game ${b.game_number}</a></div>
   </div>
   <section class="panel"><h2>Opponent's cards seen this match · ${b.opp_seen.length}</h2>
-    <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>
+    <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>
   </section>`;
 }
 
+const CARD_TYPES = [["Creature", "Creatures"], ["Planeswalker", "Planeswalkers"], ["Battle", "Battles"], ["Instant", "Instants"], ["Sorcery", "Sorceries"], ["Artifact", "Artifacts"], ["Enchantment", "Enchantments"]];
+
+// [type, its cards] for the types there are, each card once: an artifact creature is a creature.
+function byType(cards) {
+  const groups = new Map([...CARD_TYPES.map(([, label]) => [label, []]), ["Other", []], ["Lands", []]]);
+  for (const c of cards) {
+    const type = CARD_TYPES.find(([type]) => c.types.includes(type));
+    groups.get(c.land ? "Lands" : type ? type[1] : "Other").push(c);
+  }
+  return [...groups].filter(([, list]) => list.length);
+}
+
+// 17Lands' numbers for a card of a finished deck: [label, what it means, its cell].
+const DECK_COLUMNS = [
+  ["Win rate", "Games won when the card was in hand at some point, and how many games that is", (r) => rateCell(r.gih)],
+  ["In your colors", "The same win rate in decks of your two main colors", (r) => rateCell(r.in_colors)],
+  ["OH WR", "Win rate with the card in the opening hand", (r) => pct(r.oh.wr)],
+  ["GD WR", "Win rate with the card drawn after the opening hand", (r) => pct(r.gd.wr)],
+  ["IWD", "Improvement when drawn: win rate with the card in hand minus win rate when it stayed in the library", (r) => signedPct(r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null)],
+  ["In decks", "How often players who took the card put it in their deck", (r) => pct(r.played, 0)],
+  ["Avg pick", "Average pick the card is taken at", (r) => pickNo(r.ata)],
+  ["Last seen", "Average last pick the card is still around", (r) => pickNo(r.alsa)],
+];
+
+// The whole deck with what is known about each card. The server sends the cards in mana order.
+function deckStats(d) {
+  const { main, companion } = d.list, side = withoutCompanion(d.list);
+  const cols = d.ratings ? DECK_COLUMNS.filter(([label]) => label !== "In your colors" || d.ratings.main) : [];
+  const mine = d.all.total.games ? new Map(d.cards.all.map((c) => [c.grp, c.gih])) : null;
+  const width = 3 + cols.length + (mine ? 1 : 0);
+  const row = (c) => {
+    const r = d.ratings?.cards[c.id];
+    return `<tr><td class="r num">${c.n}</td><td>${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${
+      r ? cols.map(([, , cell]) => `<td class="r num">${cell(r)}</td>`).join("") : cols.length ? `<td class="r faint" colspan="${cols.length}">${Object.values(BASIC_NAMES).includes(c.name) ? "" : "no data"}</td>` : ""}${
+      mine ? `<td class="r num">${mine.get(c.id)?.games ? tally(mine.get(c.id)) : `<span class="faint">—</span>`}</td>` : ""}</tr>`;
+  };
+  const groups = (cards) => byType(cards).map(([type, list]) => `<tr><td colspan="${width}" class="fate">${type} · ${copies(list)}</td></tr>${list.map(row).join("")}`).join("");
+  const part = (title, cards, rows) => (cards.length ? `<tr><td colspan="${width}" class="part">${title} · ${copies(cards)}</td></tr>${rows}` : "");
+  const spells = main.filter((c) => !c.land), curve = MV_LABELS.map(() => 0);
+  for (const c of spells) curve[Math.min(5, Math.max(0, c.mv - 1))] += c.n;
+  const size = copies(main), of = (test) => copies(main.filter(test));
+  return `<section class="panel"><h2>Deck list · v${d.versions.find((v) => v.current).number}</h2>
+    <div class="deck-summary"><div>${countsLine({ size, lands: size - copies(spells), creatures: of((c) => !c.land && c.types.includes("Creature")), rocks: of((c) => c.rock) })}
+      <div class="deck-counts"><span>Average mana value <b class="num">${spells.length ? (spells.reduce((s, c) => s + c.mv * c.n, 0) / copies(spells)).toFixed(2) : "—"}</b></span></div>
+      ${mine ? `<div class="chips"><a class="pill link" href="#/decks/${encodeURIComponent(d.key)}">All your stats with this deck</a></div>` : ""}</div>
+      ${curveBars(curve)}</div>
+    <div class="wide"><table class="deck-table deck-stats"><thead><tr><th></th><th></th><th>Card</th>${cols.map(([label, about]) => `<th class="r" title="${esc(about)}">${label}</th>`).join("")}${mine ? `<th class="r" title="Your wins and losses with this deck when you had the card in hand">Yours</th>` : ""}</tr></thead>
+      <tbody>${groups(main)}${part("Companion", companion, companion.map(row).join(""))}${part("Sideboard", side, groups(side))}</tbody></table></div></section>`;
+}
+
+// Between games of a draft: the deck, how it is doing and every game played with it.
+function draftPanels(d) {
+  return `<div class="stack">
+    ${d.draft_id ? `<div class="chips"><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder for this draft</a></div>` : ""}
+    ${d.all.total.games ? tiles(d.record, d) : ""}
+    ${d.ratings ? credit(d.ratings.info, false) : d.draft_id || d.all.total.games ? noRatings(d.fetching) : ""}
+    ${deckStats(d)}
+    <section class="panel"><h2>This draft's games · ${tally(d.all.total)}</h2>${gamesTable(d.games, { deck: false })}</section>
+  </div>`;
+}
+
 function renderIdle(live) {
-  const last = live.last_game;
+  const last = live.last_game, draft = live.current_draft;
+  const logsOff = live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : "";
+  if (draft) {
+    return `${logsOff}
+  <div class="live-head"><div>
+    <div class="title">${esc(draft.event || draft.name)} ${colorPips(draft.colors)} <span class="num">${tally(draft.matches)}</span></div>
+    <div class="meta">Waiting for the next game</div>
+  </div></div>
+  ${draftPanels(draft)}`;
+  }
   return `
-  ${live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : ""}
+  ${logsOff}
   <div class="big-empty">
     <div class="title">Waiting for a game</div>
     <div class="muted" style="margin-top:6px">Start a match in Arena; this page switches to it on its own.</div>
@@ -449,8 +575,9 @@ function renderLive() {
   const live = state.live;
   if (!live) return `<div class="big-empty"><div class="title">Connecting…</div></div>`;
   if (live.game) return renderLiveGame(live.game);
-  if (live.between) return renderBetween(live.between);
+  if (live.between) return renderBetween(live.between) + (live.current_draft ? `<div style="margin-top:16px">${draftPanels(live.current_draft)}</div>` : "");
   if (live.draft) return renderDraft(live.draft);
+  if (live.building) return deckPage(live.building); // picked, not yet submitted
   return renderIdle(live);
 }
 
@@ -605,7 +732,7 @@ const CARD_MODES = [["compare", "Pre vs post"], ["pre", "Preboard"], ["post", "P
 function compareRows(d) {
   const rows = new Map();
   const row = (id, card) => {
-    if (!rows.has(id)) rows.set(id, { name: card.name, mana: card.mana, land: card.land, main: 0, side: 0, in: d.boarding[id]?.in ?? 0, out: d.boarding[id]?.out ?? 0 });
+    if (!rows.has(id)) rows.set(id, { id, name: card.name, mana: card.mana, land: card.land, main: 0, side: 0, in: d.boarding[id]?.in ?? 0, out: d.boarding[id]?.out ?? 0 });
     return rows.get(id);
   };
   for (const part of ["main", "side"]) for (const c of d.list[part]) row(c.id, c)[part] = c.n;
@@ -634,7 +761,7 @@ function cardTable(cards, cols, fallback) {
   return `<table class="cards-table"><thead><tr><th></th>${cols.map((c) =>
     `<th class="sortable${c.r ? " r" : ""}${c === col ? " sorted" + (state.sort.asc ? " asc" : "") : ""}" data-key="${c.key}" title="${esc(c.title || "")}">${c.label}</th>`).join("")}</tr></thead>
     <tbody>${sorted.map((c) => `<tr><td style="width:84px">${mana(c.mana)}</td>${cols.map((col) => {
-      if (col.key === "name") return `<td>${esc(c.name)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
+      if (col.key === "name") return `<td>${cardName(c)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
       if (col.wr) return `<td>${wrCell(col.wr(c))}</td>`;
       if (col.fmt) return `<td class="r num">${col.fmt(c)}</td>`;
       return `<td class="r num">${col.get(c) ?? "—"}</td>`;
@@ -654,11 +781,16 @@ function versionsPanel(d) {
     <tbody>${row(all, "All versions", null)}${[...d.versions].reverse().map((v) => row(v, "v" + v.number, v.id)).join("")}</tbody></table></section>`;
 }
 
+// The companion is one of the sideboard cards, so it is listed once, on its own.
+const withoutCompanion = (list) => list.side.map((c) => ({ ...c, n: c.n - (list.companion.find((x) => x.id === c.id)?.n ?? 0) })).filter((c) => c.n > 0);
+
 function listPanel(d) {
   const shown = d.versions.find((v) => v.id === d.version) || d.versions.find((v) => v.current);
   const count = (cards) => cards.reduce((s, c) => s + c.n, 0);
-  const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${esc(c.name)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
-  return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", d.list.main)}${d.list.side.length ? part("Sideboard", d.list.side) : ""}</div></section>`;
+  const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${cardName(c)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
+  const { main, companion } = d.list, side = withoutCompanion(d.list);
+  const rest = (companion.length ? part("Companion", companion) : "") + (side.length ? part("Sideboard", side) : "");
+  return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", main)}${rest ? `<div class="stack">${rest}</div>` : ""}</div></section>`;
 }
 
 async function renderDecks(root, key, version) {
@@ -699,11 +831,11 @@ async function renderDrafts(root) {
   const s = await getJSON("/api/drafts");
   root.innerHTML = `<div class="grid cols-2">
     <section class="stack">${s.drafts.map((d) => `<div class="panel"><h2>${esc(d.event || "Draft")} · ${when(d.time)} · ${d.picks.length} picks</h2>
-      <a class="pill link" style="margin-bottom:10px" href="${draftHref(d.draft_id)}">▶ Replay draft</a>
+      <div class="chips" style="margin-bottom:10px"><a class="pill link" href="${draftHref(d.draft_id)}">▶ Replay draft</a><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder</a></div>
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
     <section class="stack">${s.compare.map(youVsEveryone).join("")}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
       <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
-      <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
+      <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
     </div></section></div>`;
 }
 
@@ -722,6 +854,7 @@ async function render() {
     if (state.view === "live") root.innerHTML = renderLive();
     else if (state.view === "overview") await renderOverview(root);
     else if (state.view === "decks") await renderDecks(root, state.param, state.param2);
+    else if (state.view === "drafts" && state.param && state.param2 === "deck") renderDeck(root, state.param);
     else if (state.view === "drafts" && state.param) await renderDraftReplay(root, state.param, state.param2);
     else if (state.view === "drafts") await renderDrafts(root);
     else if (state.view === "games") await renderGames(root);
@@ -752,7 +885,11 @@ function connect() {
     renderHeader();
     if (state.view === "live") $("#view").innerHTML = renderLive();
   });
-  es.addEventListener("stats", () => { if (state.view !== "live" && state.view !== "replay") render(); });
+  es.addEventListener("stats", () => {
+    deckEpoch++;
+    if (state.view === "live") syncBuilds();
+    else if (state.view !== "replay") render();
+  });
   es.addEventListener("replay", (ev) => replayGrew(JSON.parse(ev.data)));
   es.onerror = () => {
     const conn = $("#conn");

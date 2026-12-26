@@ -126,6 +126,14 @@ class VersionTest(unittest.TestCase):
         self.assertEqual({c["grp"]: c["gp"]["games"] for c in d["cards"]["post"]}, {A: 2, B: 2, LAND: 2})
         self.assertEqual(d["boarding"], {A: {"in": 0, "out": 2}, B: {"in": 2, "out": 0}})
 
+    def test_companion_is_listed_apart_and_makes_no_version(self):
+        games = bo3("m1", [True], {A: 2}, {B: 1}) + bo3("m2", [True], {A: 2}, {B: 1}, start=10)
+        saved = {**self.saved({A: 2}, {B: 1}), "companion": {str(B): 1}}
+        d = stats.deck_detail(games, "d", self.db, cards.ClientText(), {"d": saved}, {})
+        self.assertEqual(len(d["versions"]), 1)
+        self.assertEqual({part: [(c["name"], c["n"]) for c in rows] for part, rows in d["list"].items()},
+                         {"main": [("A", 2)], "side": [("B", 1)], "companion": [("B", 1)]})
+
     def test_unfinished_match_does_not_count(self):
         games = bo3("m1", [True], {A: 2}) + bo3("m2", [True, True], {A: 2}, start=10)
         self.assertEqual(stats.match_tally(games, {}).json()["games"], 1)
@@ -174,6 +182,76 @@ class DraftStatsTest(unittest.TestCase):
                           (LAND, "wheeled", False)])
         self.assertEqual([c["fate"] for c in second["cards"]], ["taken", None])  # pick 10 not seen
         self.assertEqual((ninth["first_seen"], [c["id"] for c in ninth["gone_since"]]), (1, [B]))
+
+
+class CurrentDraftTest(unittest.TestCase):
+    saved = {"old": {"format": "Draft", "time": 100}, "new": {"format": "Draft", "time": 200},
+             "std": {"format": "Standard", "time": 300}}
+
+    def played(self, deck, start):
+        return {**game(True), "deck_id": deck, "start": start}
+
+    def test_newest_draft_deck_before_its_first_game(self):
+        self.assertEqual(stats.current_draft([self.played("old", 150)], self.saved, []), "new")
+
+    def test_deck_played_last(self):
+        self.assertEqual(stats.current_draft([self.played("old", 250)], self.saved, []), "old")
+
+    def test_none_after_a_constructed_game(self):
+        self.assertIsNone(stats.current_draft([self.played("std", 350)], self.saved, []))
+
+    def test_none_while_the_next_deck_is_being_built(self):
+        self.assertIsNone(stats.current_draft([self.played("new", 250)], self.saved, [{"time": 260}]))
+
+    def test_none_without_drafts(self):
+        self.assertIsNone(stats.current_draft([], {}, []))
+
+
+class DraftDeckTest(unittest.TestCase):
+    """Which draft a saved deck was built from, and whether a draft still wants its deck."""
+
+    class DB(cards.CardDB):
+        def __init__(self):
+            self.cards = {}
+
+        def name(self, grp):
+            return "Island" if grp == 0 else "Card %d" % grp
+
+    def draft(self, draft_id, time, grps, size=3):
+        return [{"draft_id": draft_id, "event": "CubeDraft_X", "pack_number": 3, "pick_number": n + 1,
+                 "picked": [g], "pack": list(range(size - n)), "time": time + n} for n, g in enumerate(grps)]
+
+    def deck(self, time, grps, fmt="Draft"):
+        return {"format": fmt, "time": time, "main": {"0": 17, **{str(g): 1 for g in grps}}}
+
+    def test_each_deck_finds_its_draft(self):
+        picks = self.draft("a", 100, [1, 2, 3]) + self.draft("b", 200, [4, 5, 6])
+        saved = {"first": self.deck(150, [1, 2]), "second": self.deck(202, [4, 5, 6]),
+                 "constructed": self.deck(300, [4, 5], "Standard"), "other": self.deck(300, [8, 9]),
+                 "too early": self.deck(50, [1, 2])}
+        self.assertEqual(stats.deck_drafts(saved, picks, self.DB()), {"first": "a", "second": "b"})
+        # Saved again long after the next draft, an old deck stays with its own.
+        self.assertEqual(stats.deck_drafts({"first": self.deck(9000, [1, 2, 3])}, picks, self.DB()), {"first": "a"})
+
+    def test_all_picked(self):
+        self.assertTrue(stats.all_picked(self.draft("a", 0, [1, 2, 3])))
+        self.assertFalse(stats.all_picked(self.draft("a", 0, [1, 2])))  # a card is still to come
+        unseen = self.draft("a", 0, [1, 2, 3])
+        unseen[-1]["pack"] = []
+        self.assertFalse(stats.all_picked(unseen))
+
+    def test_building(self):
+        db, picks = self.DB(), self.draft("a", 100, [1, 2, 3])
+        building = lambda saved={}, games=(), over=None, picks=picks: stats.building_draft(
+            picks, saved, games, db, over)
+        self.assertEqual(building(), "a")
+        self.assertIsNone(building({"d": self.deck(110, [1, 2, 3])}))
+        self.assertIsNone(building(games=[{"event_id": "CubeDraft_X", "start": 500}]))
+        self.assertEqual(building(games=[{"event_id": "Ladder", "start": 500}]), "a")
+        self.assertIsNone(building(picks=picks[:2]))
+        self.assertEqual(building(picks=picks[:2], over="a"), "a")  # the log lost the last pick
+        self.assertIsNone(building(picks=picks + self.draft("b", 200, [4])))
+        self.assertIsNone(building(picks=[]))
 
 
 if __name__ == "__main__":

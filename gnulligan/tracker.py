@@ -363,6 +363,7 @@ class Tracker:
             "format": attributes.get("Format"),
             "main": _json_counts(main),
             "side": _json_counts(_listed_counts(deck.get("Sideboard"))),
+            "companion": _json_counts(_listed_counts(deck.get("Companions"))),
             "time": self.now,
         })
         self._changed()
@@ -495,8 +496,11 @@ class Tracker:
             if deck.get("deckCards"):
                 self.connect["deck"] = _deck_counts(deck["deckCards"])
                 self.connect["sideboard"] = _deck_counts(deck.get("sideboardCards") or [])
+                # The companion is one of the sideboard cards; Arena logs which under this name.
+                companion = deck.get("deckMessageFieldFour")
                 self.connect["registered"] = {"main": self.connect["deck"],
-                                              "side": self.connect["sideboard"]}
+                                              "side": self.connect["sideboard"],
+                                              "companion": {companion: 1} if companion else {}}
             if self.match is not None and self.match["results"] is None:
                 registered = self.match["registered"]
                 self.match.update(self.connect)

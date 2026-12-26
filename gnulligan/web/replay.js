@@ -200,7 +200,7 @@ window.addEventListener("keydown", (ev) => {
 // ---------- drawing ----------
 
 const phaseName = (ph) => ({ Main1: "main 1", Main2: "main 2", BeginCombat: "combat", DeclareAttack: "attacks", DeclareBlock: "blocks", CombatDamage: "damage", FirstStrikeDamage: "first strike", EndCombat: "end of combat" }[ph] || (ph || "").toLowerCase());
-const cardOf = (grp) => rp.cards[grp] || { name: "Face-down card", colors: "", mana: [], types: [], land: false };
+const cardOf = (grp) => rp.cards[grp] || { id: "", name: "Face-down card", colors: "", mana: [], types: [], land: false };
 
 function tile(c, extra = "") {
   const card = cardOf(c.g);
@@ -209,7 +209,7 @@ function tile(c, extra = "") {
     c.d ? `${c.d} damage` : "",
   ].filter(Boolean);
   const strength = c.p && card.types.includes("Creature") || c.p && !card.land ? c.p : c.l != null ? `◆${c.l}` : "";
-  return `<div class="tile-card${c.x ? " tapped" : ""}${c.a ? " attacking" : ""}${c.b ? " blocking" : ""}" data-color="${esc(card.colors.length > 1 ? "M" : card.colors || "C")}" title="${esc(card.types.join(" "))}">
+  return `<div class="tile-card${c.x ? " tapped" : ""}${c.a ? " attacking" : ""}${c.b ? " blocking" : ""}" data-color="${esc(card.colors.length > 1 ? "M" : card.colors || "C")}" data-card="${esc(card.id)}">
     <div class="tn">${esc(card.name)}</div>
     <div class="tb">${c.ab ? `<span class="tag">ability</span>` : mana(card.mana)}<b class="num">${strength}</b></div>
     ${c.a || c.b || c.x || c.tok ? `<div class="tm">${[c.a ? "attacking" : "", c.b ? "blocking" : "", c.x && !c.a ? "tapped" : "", c.tok ? "token" : ""].filter(Boolean).join(" · ")}</div>` : ""}
@@ -223,7 +223,7 @@ function permanents(cards) {
   const free = cards.filter((c) => !(c.h && here.has(c.h)));
   const isLand = (c) => cardOf(c.g).land && !c.p;
   const others = free.filter((c) => !isLand(c)).map((c) =>
-    tile(c, (hosted.get(c.i) || []).map((a) => `<div class="tm">⤷ ${esc(cardOf(a.g).name)}</div>`).join(""))).join("");
+    tile(c, (hosted.get(c.i) || []).map((a) => `<div class="tm">⤷ ${cardName(cardOf(a.g))}</div>`).join(""))).join("");
   // Lands of the same name fold into one tile with a count.
   const lands = new Map();
   for (const c of free.filter(isLand)) {
@@ -263,7 +263,7 @@ function eventText(e) {
   const me = e.w === "me";
   const who = me ? "You" : esc(rp.opponent);
   const does = (verb, verbs) => `${who} ${me ? verb : verbs}`;
-  const name = (grp) => `<b>${esc(cardOf(grp).name)}</b>`;
+  const name = (grp) => `<b>${cardName(cardOf(grp))}</b>`;
   const card = e.g ? name(e.g) + (e.n > 1 && e.k !== "damage" ? ` ×${e.n}` : "") : e.n > 1 ? `${e.n} cards` : "a card";
   const target = (t) => (t.w ? (t.w === "me" ? "you" : esc(rp.opponent)) : t.g ? name(t.g) : "a card");
   const zone = ZONES[e.z] || e.z;
