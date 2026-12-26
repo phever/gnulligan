@@ -370,9 +370,12 @@ class App:
             detail = self.deck(key) if key else None
             if detail:
                 draft_id = stats.deck_drafts({key: saved[key]}, picks, self.db).get(key)
-                event = next((p.get("event") for p in picks if p["draft_id"] == draft_id), None)
+                event = next((p.get("event") for p in picks if p["draft_id"] == draft_id), None) or next(
+                    (g.get("event_id") for g in reversed(games) if stats.deck_key(g) == key), None)
                 rated = self.ratings_for(event)
-                detail.update(draft_id=draft_id, fetching=self.fetch_ratings(event), ratings=rated and rated.deck(
+                # While old logs are read, each old draft looks current for a moment: get nothing for those.
+                fetching = self.fetch_ratings(event) if self.ready else "working"
+                detail.update(draft_id=draft_id, fetching=fetching, ratings=rated and rated.deck(
                     *([c["id"] for c in detail["list"][part] for _ in range(c["n"])] for part in ("main", "side"))))
             state["current_draft"] = detail
         if state["last_game"]:

@@ -298,12 +298,12 @@ const periodName = (p) => p.toLowerCase().split("_").map((w) => w[0].toUpperCase
 const pageLink = (i, text) => `<a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">${text}</a>`;
 
 // What the numbers are, then what can be done about them.
-function credit(i) {
+function credit(i, picking = true) {
   const chosen = i.periods.find((p) => p.name === i.period);
   const publicData = `<a href="${esc(i.source)}" target="_blank" rel="noreferrer">17Lands</a>' public data for ${esc(i.set)} (CC BY 4.0), worked out by gnulligan, ${esc(i.from)} to ${esc(i.to)}`;
   const gap = i.imported && Math.abs(i.imported.gap) >= 0.005 ? `; the other cards' run about ${Math.abs(i.imported.gap * 100).toFixed(0)} points ${i.imported.gap > 0 ? "higher" : "lower"}` : "";
   const about = i.shown
-    ? `Win rates and pick timing are from 17Lands' ${pageLink(i, "card data page")} for ${esc(periodName(i.period))}, as of ${esc(chosen.date)}, and count all players. The rest uses ${publicData}. "Would take" follows the player win rate and is nudged by the newer numbers.`
+    ? `Win rates and pick timing are from 17Lands' ${pageLink(i, "card data page")} for ${esc(periodName(i.period))}, as of ${esc(chosen.date)}, and count all players. The rest uses ${publicData}.${picking ? ` "Would take" follows the player win rate and is nudged by the newer numbers.` : ""}`
     : `Card data from ${publicData}. ${i.imported
       ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' ${pageLink(i, "card data page")}, as of ${esc(i.imported.date)}. Their win rates count all players${gap}.`
       : `Cards added since show "no data"; 17Lands' ${pageLink(i, "card data page")} can fill them in.`}`;
@@ -539,7 +539,7 @@ function draftPanels(d) {
   return `<div class="stack">
     ${d.draft_id ? `<div class="chips"><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder for this draft</a></div>` : ""}
     ${d.all.total.games ? tiles(d.record, d) : ""}
-    ${d.ratings ? credit(d.ratings.info) : d.draft_id ? noRatings(d.fetching) : ""}
+    ${d.ratings ? credit(d.ratings.info, false) : d.draft_id || d.all.total.games ? noRatings(d.fetching) : ""}
     ${deckStats(d)}
     <section class="panel"><h2>This draft's games · ${tally(d.all.total)}</h2>${gamesTable(d.games, { deck: false })}</section>
   </div>`;

@@ -129,6 +129,7 @@ class BuildTest(unittest.TestCase):
     def test_submitted_deck_has_the_numbers_of_its_draft(self):
         draft_picks(self.app, "a", 100, 45)
         self.submit(range(100, 123), 2000)
+        self.app.ready = True
         rated = mock.Mock()
         rated.deck.return_value = {"cards": {}}
         with mock.patch.object(self.app, "ratings_for", return_value=rated) as asked, \
@@ -138,6 +139,23 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((live["ratings"], live["fetching"]), ({"cards": {}}, "done"))
         main, side = map(list, rated.deck.call_args[0])
         self.assertEqual((sorted(main), side), (list(range(100, 123)), []))
+
+    def test_old_drafts_being_imported_start_no_downloads(self):
+        draft_picks(self.app, "a", 100, 45)
+        self.submit(range(100, 123), 2000)
+        with mock.patch.object(self.app, "fetch_ratings", return_value="done") as fetch:
+            self.assertEqual(self.app.live()["current_draft"]["fetching"], "working")
+            fetch.assert_not_called()
+            self.app.ready = True
+            self.assertEqual(self.app.live()["current_draft"]["fetching"], "done")
+
+    def test_unseen_draft_takes_its_event_from_the_games(self):
+        self.submit(range(100, 123), 2000)
+        self.app.store.add_game({"match_id": "m", "game_number": 1, "best_of": 1, "deck_id": "d", "won": True,
+                                 "event_id": "CubeDraft_Y_20260101", "deck": {"100": 1}, "sideboard": {}, "start": 2100})
+        with mock.patch.object(self.app, "ratings_for", return_value=None) as asked:
+            self.assertIsNone(self.app.live()["current_draft"]["draft_id"])
+        asked.assert_called_with("CubeDraft_Y_20260101")
 
     def test_abandoned_and_followed_drafts(self):
         draft_picks(self.app, "a", 100, 6)
