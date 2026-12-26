@@ -73,8 +73,10 @@ def deck_versions(games, saved, db):
 
     def version(deck):
         vid = version_id(deck["main"], deck["side"], db)
-        return versions.setdefault(vid, {"id": vid, "number": len(versions) + 1, "main": deck["main"],
-                                         "side": deck["side"], "games": [], "current": False})
+        v = versions.setdefault(vid, {"id": vid, "number": len(versions) + 1, "main": deck["main"],
+                                      "side": deck["side"], "companion": {}, "games": [], "current": False})
+        v["companion"] = deck.get("companion", v["companion"])  # not in records of older games
+        return v
 
     current = None
     for g in games:
@@ -415,7 +417,8 @@ def deck_detail(games, key, db, text, saved, results, version=None):
         "versions": rows,
         "version": shown and shown["id"],
         "all": _tallies(gs, results),
-        "list": {part: _card_rows((shown or current)[part], db) for part in ("main", "side")},
+        "list": {part: _card_rows((shown or current)[part], db)
+                 for part in ("main", "side", "companion")},
         "record": record(played, db),
         **{k: v for k, v in _tallies(played, results).items() if k != "total"},
         "cards": {"all": card_stats(played, db), "pre": card_stats(pre, db),

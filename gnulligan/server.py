@@ -32,7 +32,7 @@ from . import cards, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
 
@@ -314,6 +314,7 @@ class App:
             vid = stats.version_id(game["registered"]["main"], game["registered"]["side"], self.db)
             game["version"] = next((v["number"] for v in versions if v["id"] == vid), None)
             game["boarded"] = stats.list_changes(game["registered"]["main"], game["deck"], self.db)
+            game["companion"] = [self.card(g) for g in game["registered"].get("companion", {})]
             game["match_opp_seen"] = [self.card(g) for g in game["match_opp_seen"]]
             del game["deck"], game["remaining"], game["registered"]
         if state["between"]:

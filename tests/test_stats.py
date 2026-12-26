@@ -126,6 +126,14 @@ class VersionTest(unittest.TestCase):
         self.assertEqual({c["grp"]: c["gp"]["games"] for c in d["cards"]["post"]}, {A: 2, B: 2, LAND: 2})
         self.assertEqual(d["boarding"], {A: {"in": 0, "out": 2}, B: {"in": 2, "out": 0}})
 
+    def test_companion_is_listed_apart_and_makes_no_version(self):
+        games = bo3("m1", [True], {A: 2}, {B: 1}) + bo3("m2", [True], {A: 2}, {B: 1}, start=10)
+        saved = {**self.saved({A: 2}, {B: 1}), "companion": {str(B): 1}}
+        d = stats.deck_detail(games, "d", self.db, cards.ClientText(), {"d": saved}, {})
+        self.assertEqual(len(d["versions"]), 1)
+        self.assertEqual({part: [(c["name"], c["n"]) for c in rows] for part, rows in d["list"].items()},
+                         {"main": [("A", 2)], "side": [("B", 1)], "companion": [("B", 1)]})
+
     def test_unfinished_match_does_not_count(self):
         games = bo3("m1", [True], {A: 2}) + bo3("m2", [True, True], {A: 2}, start=10)
         self.assertEqual(stats.match_tally(games, {}).json()["games"], 1)
