@@ -95,8 +95,9 @@ def classify(main, side, rules):
         best = max(rules["fallbacks"], key=lambda f: (shared(f), -len(f["cards"])))
         if shared(best) <= 0.1 * (len(main) + len(side)):
             return None
-    colors = _colors(deck, rules["colors"]) if best["colored"] else ""
-    return " ".join(filter(None, [COLOR_NAMES.get(colors, colors), best["name"]]))
+    colors = COLOR_NAMES.get(_colors(deck, rules["colors"]), "4c") if best["colored"] else ""
+    # Some names that ask for the colors have them already: "Temur Battlecrier".
+    return best["name"] if best["name"].startswith(colors) else colors + " " + best["name"]
 
 
 def place(main, side, meta):
@@ -172,12 +173,13 @@ def read_rules(archive):
 def _events(today):
     """(day, path) of the Standard events of the last four weeks."""
     since = today - WINDOW
-    for month in sorted({since.strftime("%Y/%m"), today.strftime("%Y/%m")}):
+    months = sorted({since.strftime("%Y/%m"), today.strftime("%Y/%m")})
+    for month in months:
         try:
             with _get(EVENT_LIST % quote(EVENTS + month, safe="")) as f:
                 files = [entry["path"] for entry in json.load(f)["tree"]]
         except urllib.error.HTTPError as e:
-            if e.code != 404:
+            if e.code != 404 or month == months[0]:
                 raise
             e.close()
             continue  # a new month has no folder until its first events are added, up to a week late

@@ -63,6 +63,7 @@ class App:
         self.fetching = {}  # the same -> "working", "none", "failed" or "done"
         self.combos = None  # combos.load(), once a deck is built
         self.archetypes = None  # archetypes.load(), once a Standard deck is shown
+        self.archetypes_asked = -math.inf  # when newer ones were last asked for
         self.refreshed = {}  # (the same, time period) -> when its card data was last asked for
         self.period = self.store.get_meta("card_period")  # one of ratings.PERIODS, or None: public data
         self.level = self.store.get_meta("player_level")
@@ -147,12 +148,13 @@ class App:
             self.stats_version += 1
 
     def known_archetypes(self):
-        """The Standard archetypes saved so far; the first call also gets newer ones if they are old."""
+        """The Standard archetypes saved so far. Also gets newer ones if they are old, trying at most hourly."""
         with self.lock:
             if self.archetypes is None:
                 self.archetypes = archetypes.load()
-                if archetypes.stale():
-                    threading.Thread(target=self._fetch_archetypes, daemon=True).start()
+            if time.monotonic() - self.archetypes_asked > 3600 and archetypes.stale():
+                self.archetypes_asked = time.monotonic()
+                threading.Thread(target=self._fetch_archetypes, daemon=True).start()
             return self.archetypes
 
     def _fetch_archetypes(self):

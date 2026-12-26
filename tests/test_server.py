@@ -97,7 +97,10 @@ class ArchetypesTest(unittest.TestCase):
                 for _ in range(2):
                     summary = app.summary()
                     self.assertIsNone(app.deck("a")["archetype"])
-            self.assertEqual((fetch.call_count, summary["archetypes"], summary["meta"]), (times, [], None))
+                self.assertEqual((fetch.call_count, summary["archetypes"], summary["meta"]), (times, [], None))
+                app.archetypes_asked -= 3601  # still old an hour later: try again
+                app.summary()
+                self.assertEqual(fetch.call_count, 2 * times)
 
 
 class LiveDraftTest(unittest.TestCase):

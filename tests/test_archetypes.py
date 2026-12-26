@@ -71,6 +71,12 @@ class ClassifyTest(unittest.TestCase):
                   overrides='{"Lands": [{"Name": "Vents", "Color": "W"}], "NonLands": null}')
         self.assertEqual(archetypes.classify(deck("Angel", "Vents"), {}, r), "Mono White Fliers")
 
+    def test_names_with_their_colors_and_four_colors(self):
+        r = rules(archetype("Azorius Fliers", ("InMainboard", "Angel"), colored=True),
+                  overrides='{"Lands": [{"Name": "City", "Color": "WUBRG"}], "NonLands": [{"Name": "Gold", "Color": "BR"}]}')
+        self.assertEqual(archetypes.classify(deck("Angel", "Counter", "City"), {}, r), "Azorius Fliers")
+        self.assertEqual(archetypes.classify(deck("Counter", "Wrath", "Gold", "City", "Pact"), {}, r), "4c Control")
+
     def test_other_decks_go_to_the_most_similar_fallback(self):
         r = rules(archetype("Pact", ("InMainboard", "Pact")),
                   fallbacks=[("Control", ["Counter", "Wrath", "Draw"]), ("Aggro", ["Bolt", "Angel"])])
@@ -130,6 +136,12 @@ class EventsTest(unittest.TestCase):
                 ("2026-12-05", folder + "05/standard-challenge-32-b.json"),
                 ("2026-12-31", folder + "31/standard-showcase-qualifier-e.json")])
         self.assertEqual(len(asked), 2)
+
+    def test_a_folder_that_is_gone_is_an_error(self):
+        error = urllib.error.HTTPError("", 404, "Not Found", {}, io.BytesIO())
+        self.addCleanup(error.close)
+        with mock.patch.object(archetypes, "_get", side_effect=error), self.assertRaises(urllib.error.HTTPError):
+            list(archetypes._events(date(2026, 12, 26)))
 
     def test_other_errors_are_not_taken_for_an_empty_month(self):
         error = urllib.error.HTTPError("", 403, "rate limit exceeded", {}, io.BytesIO())
