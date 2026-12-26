@@ -46,11 +46,15 @@ What it keeps, all without any setup:
   with it. Each different 75 you play is a version (v1, v2, …) with its own record and a list
   of what changed; going back to an old list goes back to that version. Other printings of
   a card don't make a new version, and neither does sideboarding.
+- **The current draft.** Between games of a draft, the Live page shows your whole deck and
+  sideboard, your record and every game played with it.
 - **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card
   of the 75 has both, plus how often it was sided in and out.
 - **Replays.** Every game can be stepped through on the Replay page, including the one being
   played: it follows the game live, and you can go back and return to the live position.
   Keys: ←/→ step, ↑/↓ turn, space plays. A replay shows only what Arena showed you.
+- **Card pictures.** Hover over a card's name to see it. Your browser loads the picture from
+  [Scryfall](https://scryfall.com) at that moment.
 
 ## Planned
 

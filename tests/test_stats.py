@@ -176,5 +176,28 @@ class DraftStatsTest(unittest.TestCase):
         self.assertEqual((ninth["first_seen"], [c["id"] for c in ninth["gone_since"]]), (1, [B]))
 
 
+class CurrentDraftTest(unittest.TestCase):
+    saved = {"old": {"format": "Draft", "time": 100}, "new": {"format": "Draft", "time": 200},
+             "std": {"format": "Standard", "time": 300}}
+
+    def played(self, deck, start):
+        return {**game(True), "deck_id": deck, "start": start}
+
+    def test_newest_draft_deck_before_its_first_game(self):
+        self.assertEqual(stats.current_draft([self.played("old", 150)], self.saved, []), "new")
+
+    def test_deck_played_last(self):
+        self.assertEqual(stats.current_draft([self.played("old", 250)], self.saved, []), "old")
+
+    def test_none_after_a_constructed_game(self):
+        self.assertIsNone(stats.current_draft([self.played("std", 350)], self.saved, []))
+
+    def test_none_while_the_next_deck_is_being_built(self):
+        self.assertIsNone(stats.current_draft([self.played("new", 250)], self.saved, [{"time": 260}]))
+
+    def test_none_without_drafts(self):
+        self.assertIsNone(stats.current_draft([], {}, []))
+
+
 if __name__ == "__main__":
     unittest.main()

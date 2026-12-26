@@ -35,5 +35,20 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual([c[0] for c in fetch.call_args_list], [(KEY, "LATEST_EVENT"), (KEY, "LAST_WEEK")])
 
 
+class LiveDraftTest(unittest.TestCase):
+    def test_deck_and_its_games_between_games(self):
+        app = App("", ":memory:", None, None)
+        app.store.add_deck({"deck_id": "d", "deck_name": "Draft Deck", "format": "Draft",
+                            "main": {"1": 2}, "side": {"2": 1}, "time": 100})
+        draft = app.live()["current_draft"]
+        self.assertEqual((draft["list"]["main"][0]["n"], draft["list"]["side"][0]["n"], draft["games"]), (2, 1, []))
+        for n, (deck, won) in enumerate([("other", True), ("d", True), ("d", False)]):
+            app.store.add_game({"match_id": "m%d" % n, "game_number": 1, "best_of": 1, "deck_id": deck,
+                                "deck": {"1": 2}, "sideboard": {"2": 1}, "start": 200 + n, "won": won})
+        draft = app.live()["current_draft"]
+        self.assertEqual([g["match_id"] for g in draft["games"]], ["m2", "m1"])
+        self.assertEqual((draft["matches"]["wins"], draft["matches"]["losses"]), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

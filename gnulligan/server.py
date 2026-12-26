@@ -9,6 +9,7 @@ Endpoints (all JSON unless noted):
   /api/replay?match=&game=   a game's replay frames; &from= and &rev= fetch only new ones
   /api/drafts       drafts and personal ATA / ALSA
   /api/draft?id=    one draft pick by pick, with what wheeled
+  /api/images?card= where Scryfall has a card's picture (GrpId or name), best address first
   POST /api/period?name= show 17Lands' card data for a time period; without a name, the public data
   POST /api/refresh?set= get a set's current card data from 17Lands (one request) and add it
   POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
@@ -329,6 +330,10 @@ class App:
             draft["pack"] = [self.card(g) for g in draft["pack"]]
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
                               for p in draft["picks"]]
+        state["current_draft"] = None
+        if not game and not draft:
+            key = stats.current_draft(games, self.store.decks(), self.store.picks())
+            state["current_draft"] = self.deck(key) if key else None
         if state["last_game"]:
             state["last_game"] = stats.game_row(state["last_game"], self.db, self.text)
             self._replay_flags([state["last_game"]])
@@ -409,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(detail, 200 if detail else 404)
         if url.path == "/api/drafts":
             return self._json(app.drafts())
+        if url.path == "/api/images":
+            return self._json(app.db.image_urls(query.get("card", [""])[0]))
         if url.path == "/api/stream":
             return self._stream()
         return self._static(url.path)

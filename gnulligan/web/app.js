@@ -54,9 +54,12 @@ function when(epoch) {
   return d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
 }
 
+// A card's name, showing its picture on hover. The empty title keeps a row's own tooltip off the picture.
+const cardName = (c) => `<span data-card="${esc(c.id ?? c.grp ?? c.name)}" title="">${esc(c.name)}</span>`;
+
 function chip(card, extra = "") {
   const bar = card.colors ? (card.colors.length > 1 ? "#e6c35c" : { W: "#f8f6d8", U: "#6fb6e8", B: "#8a8380", R: "#f0846b", G: "#7cc394" }[card.colors]) : "#6f6f6f";
-  return `<span class="card-chip${card.land ? " land" : ""}" title="${esc(card.types.join(" "))}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
+  return `<span class="card-chip${card.land ? " land" : ""}" data-card="${esc(card.id)}"><span class="bar" style="background:${bar}"></span>${esc(card.name)}${extra}</span>`;
 }
 
 // Links that search published decklists for a constructed opponent's name. Plain links, so
@@ -92,6 +95,56 @@ function showTip(html, ev) {
   tip.style.top = ev.clientY + 14 + "px";
 }
 function hideTip() { tip.classList.remove("on"); }
+
+// ---------- card pictures ----------
+
+const pic = $("#card-pic");
+const picUrls = new Map(); // card -> its addresses at Scryfall, the working one first once known
+let picFor = null; // the element whose card is showing or about to
+
+function hidePic() {
+  picFor = null;
+  pic.classList.remove("on");
+}
+
+async function showPic(el) {
+  const card = el.dataset.card;
+  picFor = el;
+  pic.classList.remove("on");
+  // Passing over a list shouldn't ask Scryfall for every card in it.
+  await new Promise((done) => setTimeout(done, 120));
+  if (picFor !== el) return;
+  try {
+    if (!picUrls.has(card)) picUrls.set(card, await getJSON("/api/images?card=" + encodeURIComponent(card)));
+  } catch (err) {
+    return; // the server is gone, which the header says
+  }
+  if (picFor !== el) return;
+  const urls = picUrls.get(card);
+  let i = 0;
+  pic.onerror = () => { if (++i < urls.length) pic.src = urls[i]; };
+  pic.onload = () => {
+    picUrls.set(card, urls.slice(i));
+    const at = el.getBoundingClientRect();
+    const right = at.right + 12, left = at.left - pic.offsetWidth - 12;
+    pic.style.left = (right + pic.offsetWidth + 8 <= window.innerWidth ? right : Math.max(8, left)) + "px";
+    pic.style.top = Math.max(8, Math.min(at.top - 40, window.innerHeight - pic.offsetHeight - 8)) + "px";
+    pic.classList.add("on");
+  };
+  pic.src = urls[0];
+}
+
+document.addEventListener("mouseover", (ev) => {
+  const el = ev.target.closest("[data-card]");
+  if (el === picFor) return;
+  if (el && picFor && !picFor.isConnected && el.dataset.card === picFor.dataset.card && pic.classList.contains("on")) {
+    picFor = el; // the page was redrawn under the pointer: leave the picture up
+    return;
+  }
+  if (el?.dataset.card) showPic(el);
+  else hidePic();
+});
+document.documentElement.addEventListener("mouseleave", hidePic);
 
 // ---------- header ----------
 
@@ -135,7 +188,7 @@ function renderLiveGame(g) {
   const spells = lib.filter((r) => !r.land), lands = lib.filter((r) => r.land);
   const libRows = (rows) => rows.map((r) => `
     <tr class="${r.left ? "" : "dim"}">
-      <td>${mana(r.mana)}</td><td>${esc(r.name)}</td>
+      <td>${mana(r.mana)}</td><td>${cardName(r)}</td>
       <td class="r num">${r.left}<span class="faint">/${r.total}</span></td>
       <td class="r"><div class="prob"><span class="num">${pct(r.p1, 0)}</span><span class="track"><i style="width:${(r.p1 * 100).toFixed(1)}%"></i></span></div></td>
       <td class="r num muted">${pct(r.p3, 0)}</td>
@@ -305,7 +358,7 @@ function topPicks(top, pack, rated, info, took = []) {
     const c = cards.get(r.id);
     const drawn = r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null;
     return `<div class="top-pick${took.includes(r.id) ? " on" : ""}">
-      <div class="tp-head"><span class="muted num">${i + 1}</span><b>${esc(c.name)}</b>${mana(c.mana)}</div>
+      <div class="tp-head"><span class="muted num">${i + 1}</span><b>${cardName(c)}</b>${mana(c.mana)}</div>
       ${r.imported ? `<div><span class="tag">card page</span></div>` : ""}
       <div class="muted">${esc(c.types.join(" "))}${r.in_colors && r.off.length ? ` · <span class="tag">off-color</span>` : ""}${took.includes(r.id) ? ` · <span class="tag">you took it</span>` : ""}</div>
       <div class="tp-share"><b class="num">${pct(r.strong, 0)}</b> <span class="muted">of ${players(info)} would take it</span></div>
@@ -319,7 +372,7 @@ function topPicks(top, pack, rated, info, took = []) {
         ${r.wheel.p == null ? "" : line("Wheels", pct(r.wheel.p, 0))}
         ${line("Makes the deck", pct(r.played, 0))}
       </div>
-      ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${esc(name)} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
+      ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${cardName({ name })} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
     </div>`;
   };
   return `<div class="panel"><h2>Top picks</h2>
@@ -352,7 +405,7 @@ function packTable(pack, ratings) {
   return `<div class="scroll"><table><thead><tr><th></th><th>Card</th>${cols.map(([key, label, about]) => `<th class="r sortable${key === (state.draftSort || "strong") ? " sorted" : ""}" data-dsort="${key}" title="${esc(about)}">${label}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((c) => {
       const r = ratings.cards[c.id];
-      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
+      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
@@ -380,7 +433,7 @@ function renderDraft(d) {
   ${r?.bots ? `<div class="notice" style="margin-bottom:16px">These numbers come from drafts between people. Bots pick differently, so wheel chances are left out and pick timing is only a rough guide.</div>` : ""}
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
     <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info) : ""}<div class="panel"><h2>Current pack · ${pack.length} cards</h2>
-      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
+      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>
@@ -402,7 +455,7 @@ function youVsEveryone(c) {
     <tbody>${Object.entries(c.groups).map(([k, g]) => `<tr><td>${about[k]}</td><td class="r num">${g.picks}</td><td class="r num">${pct(g.wr)} <span class="n">${g.games}</span></td><td class="r num">${pct(g.usual)}</td></tr>`).join("")}</tbody></table>
     <div class="note" style="margin-top:8px">The small numbers count each card seen in each game, so one game counts several times.</div>
     <div class="scroll" style="max-height:420px"><table><thead><tr><th></th><th>Card</th><th class="r">Your pick</th><th class="r">Theirs</th><th class="r">Earlier by</th><th class="r">Your games</th><th class="r">Their win rate</th></tr></thead>
-    <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${esc(x.name)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
+    <tbody>${c.cards.map((x) => `<tr><td>${colorPips(x.colors)}</td><td>${cardName(x)}${x.taken > 1 ? ` <span class="n">×${x.taken}</span>` : ""}</td><td class="r num">${pickNo(x.ata)}</td><td class="r num">${pickNo(x.their_ata)}</td><td class="r num">${x.ahead >= 0 ? "+" : "−"}${Math.abs(x.ahead).toFixed(1)}</td><td class="r num">${x.wins}–${x.games - x.wins}</td><td class="r num">${rateCell(x.gih)}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
 
 window.addEventListener("click", (ev) => {
@@ -414,7 +467,7 @@ window.addEventListener("click", (ev) => {
 
 const replayHref = (g) => `#/replay/${encodeURIComponent(g.match_id)}/${g.game_number}`;
 const score = (won) => `${won.filter((w) => w === true).length}–${won.filter((w) => w === false).length}`;
-const changes = (list) => list.map((c) => `<span class="change ${c.n > 0 ? "in" : "out"}">${c.n > 0 ? "+" : "−"}${Math.abs(c.n)} ${esc(c.name)}</span>`).join(" ");
+const changes = (list) => list.map((c) => `<span class="change ${c.n > 0 ? "in" : "out"}">${c.n > 0 ? "+" : "−"}${Math.abs(c.n)} ${cardName(c)}</span>`).join(" ");
 
 // Between games of a match: what the opponent has shown, for sideboarding.
 function renderBetween(b) {
@@ -424,14 +477,31 @@ function renderBetween(b) {
     <div class="chips">${deckSearch(b)}<a class="pill link" href="${replayHref(b)}">▶ Replay game ${b.game_number}</a></div>
   </div>
   <section class="panel"><h2>Opponent's cards seen this match · ${b.opp_seen.length}</h2>
-    <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>
+    <table><tbody>${b.opp_seen.map((c) => `<tr><td style="width:110px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td></tr>`).join("") || `<tr><td class="faint">Nothing seen.</td></tr>`}</tbody></table>
   </section>`;
 }
 
+// Between games of a draft: the deck and every game played with it.
+function draftPanels(d) {
+  return `<div class="stack">
+    ${listPanel(d)}
+    <section class="panel"><h2>This draft's games · ${tally(d.all.total)}</h2>${gamesTable(d.games, { deck: false })}</section>
+  </div>`;
+}
+
 function renderIdle(live) {
-  const last = live.last_game;
+  const last = live.last_game, draft = live.current_draft;
+  const logsOff = live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : "";
+  if (draft) {
+    return `${logsOff}
+  <div class="live-head"><div>
+    <div class="title">${esc(draft.event || draft.name)} ${colorPips(draft.colors)} <span class="num">${tally(draft.matches)}</span></div>
+    <div class="meta">Waiting for the next game</div>
+  </div></div>
+  ${draftPanels(draft)}`;
+  }
   return `
-  ${live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : ""}
+  ${logsOff}
   <div class="big-empty">
     <div class="title">Waiting for a game</div>
     <div class="muted" style="margin-top:6px">Start a match in Arena; this page switches to it on its own.</div>
@@ -449,7 +519,7 @@ function renderLive() {
   const live = state.live;
   if (!live) return `<div class="big-empty"><div class="title">Connecting…</div></div>`;
   if (live.game) return renderLiveGame(live.game);
-  if (live.between) return renderBetween(live.between);
+  if (live.between) return renderBetween(live.between) + (live.current_draft ? `<div style="margin-top:16px">${draftPanels(live.current_draft)}</div>` : "");
   if (live.draft) return renderDraft(live.draft);
   return renderIdle(live);
 }
@@ -605,7 +675,7 @@ const CARD_MODES = [["compare", "Pre vs post"], ["pre", "Preboard"], ["post", "P
 function compareRows(d) {
   const rows = new Map();
   const row = (id, card) => {
-    if (!rows.has(id)) rows.set(id, { name: card.name, mana: card.mana, land: card.land, main: 0, side: 0, in: d.boarding[id]?.in ?? 0, out: d.boarding[id]?.out ?? 0 });
+    if (!rows.has(id)) rows.set(id, { id, name: card.name, mana: card.mana, land: card.land, main: 0, side: 0, in: d.boarding[id]?.in ?? 0, out: d.boarding[id]?.out ?? 0 });
     return rows.get(id);
   };
   for (const part of ["main", "side"]) for (const c of d.list[part]) row(c.id, c)[part] = c.n;
@@ -634,7 +704,7 @@ function cardTable(cards, cols, fallback) {
   return `<table class="cards-table"><thead><tr><th></th>${cols.map((c) =>
     `<th class="sortable${c.r ? " r" : ""}${c === col ? " sorted" + (state.sort.asc ? " asc" : "") : ""}" data-key="${c.key}" title="${esc(c.title || "")}">${c.label}</th>`).join("")}</tr></thead>
     <tbody>${sorted.map((c) => `<tr><td style="width:84px">${mana(c.mana)}</td>${cols.map((col) => {
-      if (col.key === "name") return `<td>${esc(c.name)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
+      if (col.key === "name") return `<td>${cardName(c)}${c.land ? ` <span class="tag">land</span>` : ""}</td>`;
       if (col.wr) return `<td>${wrCell(col.wr(c))}</td>`;
       if (col.fmt) return `<td class="r num">${col.fmt(c)}</td>`;
       return `<td class="r num">${col.get(c) ?? "—"}</td>`;
@@ -657,7 +727,7 @@ function versionsPanel(d) {
 function listPanel(d) {
   const shown = d.versions.find((v) => v.id === d.version) || d.versions.find((v) => v.current);
   const count = (cards) => cards.reduce((s, c) => s + c.n, 0);
-  const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${esc(c.name)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
+  const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${cardName(c)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
   return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", d.list.main)}${d.list.side.length ? part("Sideboard", d.list.side) : ""}</div></section>`;
 }
 
@@ -703,7 +773,7 @@ async function renderDrafts(root) {
       <div class="turnline">${d.picks.map((p) => `<div class="t">P${p.pack}p${p.pick}</div><div class="cards">${p.picked.map((c) => chip(c)).join("")}</div>`).join("")}</div></div>`).join("") || `<div class="panel faint">No drafts in the logs yet.</div>`}</section>
     <section class="stack">${s.compare.map(youVsEveryone).join("")}<div class="panel"><h2>Your pick order</h2><div class="muted" style="margin:-4px 0 10px;font-size:12px">ATA: average pick you took the card at. ALSA: average last pick it was still in a pack you saw. From your drafts only.</div>
       <div class="scroll"><table><thead><tr><th></th><th>Card</th><th class="r">ATA</th><th class="r">Taken</th><th class="r">ALSA</th><th class="r">Seen</th></tr></thead>
-      <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${esc(c.name)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
+      <tbody>${s.cards.map((c) => `<tr class="${c.taken ? "" : "dim"}"><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="r num">${c.ata ?? "—"}</td><td class="r num">${c.taken}</td><td class="r num">${c.alsa ?? "—"}</td><td class="r num">${c.seen}</td></tr>`).join("")}</tbody></table></div>
     </div></section></div>`;
 }
 

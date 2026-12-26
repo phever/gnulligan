@@ -425,6 +425,21 @@ def deck_detail(games, key, db, text, saved, results, version=None):
     }
 
 
+def current_draft(games, saved, picks):
+    """Key of the draft deck in use: the deck last played or submitted, if it was drafted.
+    None once the next draft has begun, until its deck is submitted."""
+    drafted = {key: deck["time"] or 0 for key, deck in saved.items() if deck["format"] == "Draft"}
+    if not drafted:
+        return None
+    key = max(drafted, key=drafted.get)
+    latest = drafted[key]
+    if games and (games[-1].get("start") or 0) > latest:
+        key, latest = deck_key(games[-1]), games[-1]["start"]
+    if picks and (picks[-1].get("time") or 0) > latest:
+        return None
+    return key if key in drafted else None
+
+
 def match_detail(games, match_id, db, text, results):
     """The games of one match, for the replay page."""
     gs = sorted((g for g in games if g["match_id"] == match_id), key=lambda g: g["game_number"])

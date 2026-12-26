@@ -3,6 +3,7 @@
 import re
 import sqlite3
 from functools import cached_property
+from urllib.parse import quote, urlencode
 
 COLOR_LETTERS = {1: "W", 2: "U", 3: "B", 4: "R", 5: "G"}
 TYPE_NAMES = {
@@ -12,6 +13,8 @@ TYPE_NAMES = {
 }
 RARITY_NAMES = {0: "", 1: "basic", 2: "common", 3: "uncommon", 4: "rare", 5: "mythic"}
 WUBRG = "WUBRG"
+BACK_FACES = (1, 9)  # LinkedFaceType of a transforming and a modal card's back
+SCRYFALL = "https://api.scryfall.com/cards/"
 
 
 def _ints(text):
@@ -36,6 +39,7 @@ def mana_value(symbols):
 class CardDB:
     def __init__(self, path=None):
         self.cards = {}
+        self.prints = {}  # GrpId -> (collector number, is it a back face)
         self.counters = {}  # counter type -> name, e.g. 1 -> "+1/+1"
         if path:
             self._load(path)
@@ -52,9 +56,10 @@ class CardDB:
                          if ": Add " in (names.get(text) or "")}
             rows = con.execute(
                 "SELECT GrpId, TitleId, ExpansionCode, Rarity, Colors, OldSchoolManaText,"
-                " Types, IsToken, AbilityIds FROM Cards"
+                " Types, IsToken, AbilityIds, CollectorNumber, LinkedFaceType FROM Cards"
             )
-            for grp, title, expansion, rarity, colors, mana, types, token, abilities in rows:
+            for grp, title, expansion, rarity, colors, mana, types, token, abilities, number, face in rows:
+                self.prints[grp] = (number, face in BACK_FACES)
                 symbols = parse_mana(mana)
                 type_ids = _ints(types)
                 self.cards[grp] = {
@@ -102,6 +107,25 @@ class CardDB:
             return {"id": grp, "name": "#%d" % grp, "set": "", "rarity": "", "colors": "",
                     "mana": [], "mv": 0, "types": [], "land": False, "token": False}
         return card
+
+    def image_urls(self, ref):
+        """Scryfall addresses for a card's picture, best first. `ref` is a GrpId or, where
+        only that is known, a name. Scryfall doesn't know every GrpId, hence the others."""
+        def url(path, **query):
+            return SCRYFALL + path + "?" + urlencode({**query, "format": "image", "version": "normal"})
+
+        if not ref.isdigit():
+            return [url("named", exact=ref)]
+        grp = int(ref)
+        if grp not in self.cards:
+            return [url("arena/%d" % grp)]
+        card = self.cards[grp]
+        number, back = self.prints[grp]
+        if card["token"]:  # many different tokens share a name
+            return [url("t%s/%s" % (card["set"].lower(), quote(number or "")))]
+        if back:
+            return [url("named", exact=card["name"], face="back")]
+        return [url("arena/%d" % grp), url("named", exact=card["name"])]
 
     def name(self, grp):
         return self.get(grp)["name"]

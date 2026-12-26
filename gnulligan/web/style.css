@@ -169,6 +169,11 @@ td.fate { color: var(--text-2); font-weight: 600; padding-top: 12px; }
   opacity: 0; transition: opacity 0.08s;
 }
 #tip.on { opacity: 1; }
+#card-pic {
+  position: fixed; left: 0; top: 0; pointer-events: none; z-index: 20; width: 260px; aspect-ratio: 488 / 680; border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); visibility: hidden;
+}
+#card-pic.on { visibility: visible; }
 
 .decklist a { display: flex; justify-content: space-between; gap: 8px; padding: 9px 10px; border-radius: 8px; text-decoration: none; }
 .decklist a:hover { background: var(--surface-2); }
