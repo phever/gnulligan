@@ -221,7 +221,17 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(games[1]["deck"], {str(BEAR): 2, str(SIDE): 1, str(FOREST): 3})
         for g in games:
             self.assertEqual(g["registered"], {"main": {str(BEAR): 2, str(BOLT): 1, str(FOREST): 3},
-                                               "side": {str(SIDE): 1}})
+                                               "side": {str(SIDE): 1}, "companion": {}})
+
+    def test_companion_is_registered(self):
+        log = self.log()
+        log.lines = [l.replace('"sideboardCards": [%d]' % SIDE,
+                               '"sideboardCards": [%d], "deckMessageFieldFour": %d' % (SIDE, SIDE))
+                     for l in log.lines]
+        t, games = run(log)
+        for g in games:
+            self.assertEqual(g["registered"]["side"], {str(SIDE): 1})
+            self.assertEqual(g["registered"]["companion"], {str(SIDE): 1})
 
 
 class SavedDeckTest(unittest.TestCase):
@@ -229,7 +239,8 @@ class SavedDeckTest(unittest.TestCase):
         request = {"Summary": {"DeckId": "deck-1", "Name": "Green Stuff",
                                "Attributes": [{"name": "Format", "value": "Standard"}]},
                    "Deck": {"MainDeck": [{"cardId": BEAR, "quantity": 2}, {"cardId": BEAR, "quantity": 1}],
-                            "Sideboard": [{"cardId": SIDE, "quantity": 1}]}, "ActionType": "Updated"}
+                            "Sideboard": [{"cardId": SIDE, "quantity": 1}],
+                            "Companions": [{"cardId": SIDE, "quantity": 1}]}, "ActionType": "Updated"}
         log = FakeLog()
         log.lines.append("[UnityCrossThreadLogger]==> DeckUpsertDeckV3 %s\n"
                          % json.dumps({"id": "1", "request": json.dumps(request)}))
@@ -243,6 +254,7 @@ class SavedDeckTest(unittest.TestCase):
         self.assertEqual(len(decks), 1)
         self.assertEqual((decks[0]["deck_name"], decks[0]["format"]), ("Green Stuff", "Standard"))
         self.assertEqual((decks[0]["main"], decks[0]["side"]), ({str(BEAR): 3}, {str(SIDE): 1}))
+        self.assertEqual(decks[0]["companion"], {str(SIDE): 1})
 
 
 class DraftTest(unittest.TestCase):

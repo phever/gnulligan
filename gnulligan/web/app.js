@@ -216,6 +216,7 @@ function renderLiveGame(g) {
     <section class="panel">
       <h2>Library · <span class="num">${g.library ?? "?"}</span> cards · <span class="num">${landsLeft}</span> lands</h2>
       ${g.unknown_out ? `<div class="notice" style="margin-bottom:10px">${g.unknown_out} card${g.unknown_out > 1 ? "s" : ""} left the library unseen (face down, or a message Arena summarized), so the counts below are approximate.</div>` : ""}
+      ${g.companion.length ? `<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span class="muted">Companion</span>${g.companion.map((c) => chip(c)).join("")}</div>` : ""}
       <div class="scroll"><table class="lib">
         <thead><tr><th></th><th>Card</th><th class="r">Left</th><th class="r">Next draw</th><th class="r">In 3</th></tr></thead>
         <tbody>${libRows(spells)}${lands.length ? `<tr><td colspan="5" class="faint" style="padding-top:12px">Lands</td></tr>` + libRows(lands) : ""}</tbody>
@@ -732,7 +733,11 @@ function listPanel(d) {
   const shown = d.versions.find((v) => v.id === d.version) || d.versions.find((v) => v.current);
   const count = (cards) => cards.reduce((s, c) => s + c.n, 0);
   const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${cardName(c)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
-  return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", d.list.main)}${d.list.side.length ? part("Sideboard", d.list.side) : ""}</div></section>`;
+  // The companion is one of the sideboard cards, so it is listed once, on its own.
+  const { main, companion } = d.list;
+  const side = d.list.side.map((c) => ({ ...c, n: c.n - (companion.find((x) => x.id === c.id)?.n ?? 0) })).filter((c) => c.n > 0);
+  const rest = (companion.length ? part("Companion", companion) : "") + (side.length ? part("Sideboard", side) : "");
+  return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", main)}${rest ? `<div class="stack">${rest}</div>` : ""}</div></section>`;
 }
 
 async function renderDecks(root, key, version) {
