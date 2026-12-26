@@ -169,6 +169,17 @@ class CardPageTest(unittest.TestCase):
             ratings.import_card_page(rated(), self.page("Bear", "X", "Y"), "LAST_WEEK")
 
 
+class DeckNumbersTest(unittest.TestCase):
+    def test_colors_come_from_the_main_deck(self):
+        # Three red and three green cards to play; the blue ones stay in the sideboard.
+        deck = rated().deck([1, 1, 6, 2, 2, 2, 4, 4], [3, 5, 5, 5, 5])
+        self.assertEqual(deck["main"], "RG")
+        self.assertEqual(sorted(deck["cards"]), [1, 2, 3, 6])  # no numbers for basics and unknown cards
+        self.assertEqual(deck["cards"][3]["in_colors"], {"games": 500, "wr": 0.6})
+        self.assertEqual((deck["cards"][2]["ata"], deck["cards"][2]["gns"]["games"]), (2.0, 1000))
+        self.assertIsNone(rated().deck([1, 1, 6], [])["cards"][1]["in_colors"])  # one color: no pair
+
+
 class DraftViewTest(unittest.TestCase):
     def draft(self, **more):
         return {"event": "CubeDraft_Powered_20261215", "pack": [6, 2, 5], "pack_number": 1,

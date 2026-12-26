@@ -54,7 +54,8 @@ What it keeps, all without any setup:
   and named. They come from [Commander Spellbook](https://commanderspellbook.com), whose list
   gnulligan downloads once a month (36 MB, kept as 1 MB), and a short list of its own.
 - **The current draft.** Between games of a draft, the Live page shows your whole deck and
-  sideboard, your record and every game played with it.
+  sideboard by card type and mana value, with 17Lands' numbers and your own record for each
+  card, the mana curve and every game played with the deck.
 - **Preboard and postboard stats.** Game 1 is preboard, later games are postboard. Every card
   of the 75 has both, plus how often it was sided in and out.
 - **Replays.** Every game can be stepped through on the Replay page, including the one being
