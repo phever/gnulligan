@@ -484,11 +484,63 @@ function renderBetween(b) {
   </section>`;
 }
 
-// Between games of a draft: the deck and every game played with it.
+const CARD_TYPES = [["Creature", "Creatures"], ["Planeswalker", "Planeswalkers"], ["Battle", "Battles"], ["Instant", "Instants"], ["Sorcery", "Sorceries"], ["Artifact", "Artifacts"], ["Enchantment", "Enchantments"]];
+
+// [type, its cards] for the types there are, each card once: an artifact creature is a creature.
+function byType(cards) {
+  const groups = new Map([...CARD_TYPES.map(([, label]) => [label, []]), ["Other", []], ["Lands", []]]);
+  for (const c of cards) {
+    const type = CARD_TYPES.find(([type]) => c.types.includes(type));
+    groups.get(c.land ? "Lands" : type ? type[1] : "Other").push(c);
+  }
+  return [...groups].filter(([, list]) => list.length);
+}
+
+// 17Lands' numbers for a card of a finished deck: [label, what it means, its cell].
+const DECK_COLUMNS = [
+  ["Win rate", "Games won when the card was in hand at some point, and how many games that is", (r) => rateCell(r.gih)],
+  ["In your colors", "The same win rate in decks of your two main colors", (r) => rateCell(r.in_colors)],
+  ["OH WR", "Win rate with the card in the opening hand", (r) => pct(r.oh.wr)],
+  ["GD WR", "Win rate with the card drawn after the opening hand", (r) => pct(r.gd.wr)],
+  ["IWD", "Improvement when drawn: win rate with the card in hand minus win rate when it stayed in the library", (r) => signedPct(r.gih.wr != null && r.gns.wr != null ? r.gih.wr - r.gns.wr : null)],
+  ["In decks", "How often players who took the card put it in their deck", (r) => pct(r.played, 0)],
+  ["Avg pick", "Average pick the card is taken at", (r) => pickNo(r.ata)],
+  ["Last seen", "Average last pick the card is still around", (r) => pickNo(r.alsa)],
+];
+
+// The whole deck with what is known about each card. The server sends the cards in mana order.
+function deckStats(d) {
+  const { main, companion } = d.list, side = withoutCompanion(d.list);
+  const cols = d.ratings ? DECK_COLUMNS.filter(([label]) => label !== "In your colors" || d.ratings.main) : [];
+  const mine = d.all.total.games ? new Map(d.cards.all.map((c) => [c.grp, c.gih])) : null;
+  const width = 3 + cols.length + (mine ? 1 : 0);
+  const row = (c) => {
+    const r = d.ratings?.cards[c.id];
+    return `<tr><td class="r num">${c.n}</td><td>${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${
+      r ? cols.map(([, , cell]) => `<td class="r num">${cell(r)}</td>`).join("") : cols.length ? `<td class="r faint" colspan="${cols.length}">${Object.values(BASIC_NAMES).includes(c.name) ? "" : "no data"}</td>` : ""}${
+      mine ? `<td class="r num">${mine.get(c.id)?.games ? tally(mine.get(c.id)) : `<span class="faint">—</span>`}</td>` : ""}</tr>`;
+  };
+  const groups = (cards) => byType(cards).map(([type, list]) => `<tr><td colspan="${width}" class="fate">${type} · ${copies(list)}</td></tr>${list.map(row).join("")}`).join("");
+  const part = (title, cards, rows) => (cards.length ? `<tr><td colspan="${width}" class="part">${title} · ${copies(cards)}</td></tr>${rows}` : "");
+  const spells = main.filter((c) => !c.land), curve = MV_LABELS.map(() => 0);
+  for (const c of spells) curve[Math.min(5, Math.max(0, c.mv - 1))] += c.n;
+  const size = copies(main), of = (test) => copies(main.filter(test));
+  return `<section class="panel"><h2>Deck list · v${d.versions.find((v) => v.current).number}</h2>
+    <div class="deck-summary"><div>${countsLine({ size, lands: size - copies(spells), creatures: of((c) => !c.land && c.types.includes("Creature")), rocks: of((c) => c.rock) })}
+      <div class="deck-counts"><span>Average mana value <b class="num">${spells.length ? (spells.reduce((s, c) => s + c.mv * c.n, 0) / copies(spells)).toFixed(2) : "—"}</b></span></div>
+      ${mine ? `<div class="chips"><a class="pill link" href="#/decks/${encodeURIComponent(d.key)}">All your stats with this deck</a></div>` : ""}</div>
+      ${curveBars(curve)}</div>
+    <div class="wide"><table class="deck-table deck-stats"><thead><tr><th></th><th></th><th>Card</th>${cols.map(([label, about]) => `<th class="r" title="${esc(about)}">${label}</th>`).join("")}${mine ? `<th class="r" title="Your wins and losses with this deck when you had the card in hand">Yours</th>` : ""}</tr></thead>
+      <tbody>${groups(main)}${part("Companion", companion, companion.map(row).join(""))}${part("Sideboard", side, groups(side))}</tbody></table></div></section>`;
+}
+
+// Between games of a draft: the deck, how it is doing and every game played with it.
 function draftPanels(d) {
   return `<div class="stack">
     ${d.draft_id ? `<div class="chips"><a class="pill link" href="${deckHref(d.draft_id)}">Deck builder for this draft</a></div>` : ""}
-    ${listPanel(d)}
+    ${d.all.total.games ? tiles(d.record, d) : ""}
+    ${d.ratings ? credit(d.ratings.info) : d.draft_id ? noRatings(d.fetching) : ""}
+    ${deckStats(d)}
     <section class="panel"><h2>This draft's games · ${tally(d.all.total)}</h2>${gamesTable(d.games, { deck: false })}</section>
   </div>`;
 }
@@ -729,13 +781,14 @@ function versionsPanel(d) {
     <tbody>${row(all, "All versions", null)}${[...d.versions].reverse().map((v) => row(v, "v" + v.number, v.id)).join("")}</tbody></table></section>`;
 }
 
+// The companion is one of the sideboard cards, so it is listed once, on its own.
+const withoutCompanion = (list) => list.side.map((c) => ({ ...c, n: c.n - (list.companion.find((x) => x.id === c.id)?.n ?? 0) })).filter((c) => c.n > 0);
+
 function listPanel(d) {
   const shown = d.versions.find((v) => v.id === d.version) || d.versions.find((v) => v.current);
   const count = (cards) => cards.reduce((s, c) => s + c.n, 0);
   const part = (title, cards) => `<div><div class="muted" style="margin-bottom:6px">${title} · ${count(cards)}</div>${cards.map((c) => `<div class="listrow"><span class="num">${c.n}</span><span>${cardName(c)}</span>${mana(c.mana)}</div>`).join("")}</div>`;
-  // The companion is one of the sideboard cards, so it is listed once, on its own.
-  const { main, companion } = d.list;
-  const side = d.list.side.map((c) => ({ ...c, n: c.n - (companion.find((x) => x.id === c.id)?.n ?? 0) })).filter((c) => c.n > 0);
+  const { main, companion } = d.list, side = withoutCompanion(d.list);
   const rest = (companion.length ? part("Companion", companion) : "") + (side.length ? part("Sideboard", side) : "");
   return `<section class="panel"><h2>Deck list · v${shown.number}</h2><div class="decktext">${part("Main", main)}${rest ? `<div class="stack">${rest}</div>` : ""}</div></section>`;
 }

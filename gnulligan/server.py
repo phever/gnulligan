@@ -369,7 +369,11 @@ class App:
             key = stats.current_draft(games, saved, picks)
             detail = self.deck(key) if key else None
             if detail:
-                detail["draft_id"] = stats.deck_drafts({key: saved[key]}, picks, self.db).get(key)
+                draft_id = stats.deck_drafts({key: saved[key]}, picks, self.db).get(key)
+                event = next((p.get("event") for p in picks if p["draft_id"] == draft_id), None)
+                rated = self.ratings_for(event)
+                detail.update(draft_id=draft_id, fetching=self.fetch_ratings(event), ratings=rated and rated.deck(
+                    *([c["id"] for c in detail["list"][part] for _ in range(c["n"])] for part in ("main", "side"))))
             state["current_draft"] = detail
         if state["last_game"]:
             state["last_game"] = stats.game_row(state["last_game"], self.db, self.text)

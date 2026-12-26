@@ -727,6 +727,20 @@ class Ratings:
         rows = self.rows(*args)
         return [{"id": g, **rows[g]} for g in sorted(rows, key=lambda g: -rows[g]["strong"])[:n]]
 
+    def deck(self, main, side):
+        """The numbers of a finished deck's cards; "in_colors" is for the main deck's two main colors."""
+        colors = self._main_colors(main)
+        rows = {}
+        for grp in {*main, *side}:
+            i = self.find(grp)
+            if i is not None:
+                c = self.cards[i]
+                rows[grp] = {**{k: rate(c[k]) for k in ("gih", "oh", "gd", "gns")},
+                             "in_colors": rate(c["by_colors"].get(colors, [0, 0])) if colors else None,
+                             "ata": c["ata"], "alsa": c["alsa"], "played": c["played"],
+                             "imported": i >= self.first_new and not self.chosen}
+        return {"info": self.info, "main": colors, "cards": rows}
+
     def _main_colors(self, picks):
         """Our two most picked colors, once there are a few picks to go by."""
         count = Counter(color for g in picks for color in self.db.colors(g))
