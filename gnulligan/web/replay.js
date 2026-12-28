@@ -61,7 +61,7 @@ async function loadHead() {
   if (rp !== mine) return;
   const g = m.games.find((x) => x.game_number === mine.game) || m.games[0];
   mine.opponent = g.opponent || "Opponent";
-  const tabs = m.games.map((x) => `<a class="pill link${x.game_number === mine.game ? " on" : ""}" href="${replayHref({ match_id: mine.match, game_number: x.game_number })}">Game ${x.game_number} ${x.live ? `<span class="live-dot">● live</span>` : result(x.won)}</a>`).join("");
+  const tabs = m.games.map((x) => `<a class="pill link${x.game_number === mine.game ? " on" : ""}" href="${replayHref({ match_id: mine.match, game_number: x.game_number })}">Game ${x.game_number} ${x.live ? `<span class="live-dot">● live</span>` : result(x.won, x.reason)}</a>`).join("");
   $("#rp-head").innerHTML = `<div><div class="title">vs ${esc(mine.opponent)}</div>
       <div class="meta">${esc(g.event || "")} · ${esc(g.deck || "deck")}${g.on_play == null ? "" : ` · on the ${g.on_play ? "play" : "draw"}`}${g.best_of > 1 ? ` · ${g.game_number > 1 ? "postboard" : "preboard"}` : ""}</div>
       ${g.boarded.length ? `<div class="meta">Sideboarded: ${changes(g.boarded)}</div>` : ""}</div>
@@ -94,7 +94,11 @@ async function loadFrames() {
 
 // The server says the current game's replay changed.
 async function replayGrew(now) {
-  if (!rp || !now) return;
+  if (!rp) return;
+  if (!now) {
+    if (!rp.live) return;
+    now = { match: rp.match, game: rp.game }; // over without us: get how it ended
+  }
   if (now.match !== rp.match) {
     // A new match started: go along if we were watching live.
     if (now.live && rp.follow) location.hash = replayHref({ match_id: now.match, game_number: now.game });

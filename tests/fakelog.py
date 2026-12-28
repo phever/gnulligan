@@ -23,12 +23,22 @@ class FakeLog:
         self.lines.append(HEAD + "Match to %s: GreToClientEvent\n" % USER)
         self.lines.append(json.dumps(body) + "\n")
 
-    def courses(self, event, deck_id, deck_name):
+    def courses(self, event, deck_id, deck_name, **record):
         course = {"InternalEventName": event, "CourseDeckSummary": {"DeckId": deck_id, "Name": deck_name},
-                  "CourseDeck": {"MainDeck": []}}
+                  "CourseDeck": {"MainDeck": []}, **record}
         self.lines.append("[UnityCrossThreadLogger]12/21/2026 1:00:00 PM\n")
         self.lines.append("<== EventGetCoursesV2(abc)\n")
         self.lines.append(json.dumps({"Courses": [course]}) + "\n")
+
+    def active_matches(self, matches=(), hour="1:00:00 PM"):
+        self.lines.append("[UnityCrossThreadLogger]12/21/2026 %s\n" % hour)
+        self.lines.append("<== EventGetActiveMatches(abc)\n")
+        self.lines.append(json.dumps({"MatchesV3": list(matches)}) + "\n")
+
+    def disconnect(self, old="Playing"):
+        self.lines.append('[UnityCrossThreadLogger]STATE CHANGED {"old":"%s","new":"Disconnected"}\n' % old)
+        self.lines.append("GRE connection lost\n")
+        self.lines.append("[ConnectionManager] Reconnecting to match. Attempt #1\n")
 
     def room(self, match_id, event, opponent, completed=None):
         info = {"gameRoomConfig": {"matchId": match_id, "reservedPlayers": [
