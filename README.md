@@ -37,7 +37,8 @@ in the background and keeps a summary of a few MB. `python3 -m gnulligan.ratings
 ahead of time. New sets get data about two weeks after release.
 
 When a cube has changed since that data came out, press Refresh card data from
-17Lands on a draft's page to rate the newer cards. Each press makes one request to 17Lands, and
+17Lands on a draft's page to rate the newer cards. A line beside the button says how old the
+numbers are, and turns yellow when they are three days old or more. Each press makes one request to 17Lands, and
 none is made otherwise. The time period menu shows their numbers for a period, such as the last
 week, once you have refreshed it. Or export the CSV on their card data page yourself and use Import CSV. Run the tests with `python3 -m unittest`.
 
