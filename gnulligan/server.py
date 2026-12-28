@@ -35,7 +35,7 @@ from . import cards, combos, deckbuild, logfile, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
-PARSER_VERSION = 3
+PARSER_VERSION = 4
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
 
