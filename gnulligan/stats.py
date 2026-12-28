@@ -510,6 +510,19 @@ def match_detail(games, match_id, db, text, results):
     return {"match_id": match_id, "won": results.get(match_id), "games": rows}
 
 
+def taken_since(picks, draft, db):
+    """The cards missing from the live draft's pack since we saw it a round of the table ago,
+    ours ("mine") first. Empty for a pack that hasn't come back."""
+    at = (draft["draft_id"], draft["pack_number"], draft["pick_number"] - seats_of(draft["event"]))
+    before = next((p for p in picks if (p["draft_id"], p["pack_number"], p["pick_number"]) == at), None)
+    if not before:
+        return []
+    seen = Counter(before["pack"])
+    mine = Counter(before["picked"]) & seen
+    others = seen - mine - Counter(draft["pack"])
+    return [{**db.get(g), "mine": part is mine} for part in (mine, others) for g in part.elements()]
+
+
 def draft_replay(picks, db, text, ratings=None):
     """One draft pick by pick: each pack we saw and what became of its cards. A pack comes back
     one round of the table later, so what is still in it then wheeled and the rest was taken by the others.

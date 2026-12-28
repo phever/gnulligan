@@ -362,6 +362,7 @@ class App:
             draft["fetching"] = self.fetch_ratings(draft["event"])
             rated = self.ratings_for(draft["event"])
             draft["ratings"] = rated.draft(draft) if rated else None
+            draft["gone"] = stats.taken_since(picks, draft, self.db)
             draft["event"] = self.text.event_name(draft["event"])
             draft["pack"] = [self.card(g) for g in draft["pack"]]
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
