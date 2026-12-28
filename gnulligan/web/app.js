@@ -256,10 +256,13 @@ function renderLiveGame(g) {
 // Who the numbers are about, at the level the slider is set to.
 const players = (i) => (i.level ? `${pct(i.level, 0)}+ players` : "players");
 
+// The time period Refresh gets: the one chosen, or the usual one (ratings.py's usual_period).
+const refreshPeriod = (i) => i.period || (i.key.includes("Cube") ? "LATEST_EVENT" : "ALL_TIME");
+
 function cardPage(i) {
   const [set, kind] = i.key.split("/");
   return "https://www.17lands.com/card_data?" + new URLSearchParams({ expansion: set === "Powered Cube" ? "Cube - Powered" : set, format: kind + "Draft",
-    time_period: i.period || (set.includes("Cube") ? "LATEST_EVENT" : "ALL_TIME") });
+    time_period: refreshPeriod(i) });
 }
 
 // One request to 17Lands per press.
@@ -290,7 +293,8 @@ window.addEventListener("click", (ev) => {
   input.type = "file";
   input.accept = ".csv";
   input.addEventListener("change", async () => {
-    const res = await fetch("/api/import?set=" + encodeURIComponent(button.dataset.import), { method: "POST", body: input.files[0] });
+    const file = input.files[0]; // its date is about when it was exported
+    const res = await fetch(`/api/import?set=${encodeURIComponent(button.dataset.import)}&saved=${file.lastModified / 1000}`, { method: "POST", body: file });
     if (!res.ok) alert((await res.json()).error);
   });
   input.click();
@@ -298,6 +302,27 @@ window.addEventListener("click", (ev) => {
 
 const periodName = (p) => p.toLowerCase().split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
 const pageLink = (i, text) => `<a href="${esc(cardPage(i))}" target="_blank" rel="noreferrer">${text}</a>`;
+
+const STALE_DAYS = 3; // 17Lands adds new games to its card data page every day
+const daysOld = (date) => Math.max(0, Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date + "T00:00")) / 864e5));
+function age(date) {
+  const days = daysOld(date);
+  return days === 0 ? "today" : days === 1 ? "yesterday" : days < 60 ? `${days} days ago` : days < 731 ? `${Math.round(days / 30.44)} months ago` : `${Math.floor(days / 365.25)} years ago`;
+}
+
+// How old the numbers on screen are, and a nudge to refresh them when that would help.
+function dataAge(i) {
+  const got = i.periods.find((p) => p.name === refreshPeriod(i)).date;
+  const newest = i.shown || i.period || got > i.to ? got : i.to;
+  const stale = !newest || (daysOld(newest) >= STALE_DAYS && !(i.shown && i.period === "FIRST_WEEK")); // that week is over
+  const publicAge = `public data that ended ${age(i.to)}`;
+  const text = i.shown ? `<b>Card data from ${age(got)}.</b>${stale ? " It's getting old: press Refresh for the latest win rates." : ""}`
+    : i.period ? `<b>No card data for ${esc(periodName(i.period))} yet.</b> You're seeing ${publicAge}. Press Refresh to get it.`
+    : `<b>You're seeing ${publicAge}.</b>${got ? ` The card data page was last refreshed ${age(got)}.` : ""}${stale
+      ? " Press Refresh to get the latest, then choose a time period for current win rates on every card."
+      : got ? " Choose a time period for current win rates on every card." : ""}`;
+  return `<div class="data-age${stale ? " notice" : ""}"><span>${text}</span>${refreshButton(i)}</div>`;
+}
 
 // What the numbers are, then what can be done about them.
 function credit(i, picking = true) {
@@ -309,8 +334,8 @@ function credit(i, picking = true) {
     : `Card data from ${publicData}. ${i.imported
       ? `${i.imported.cards} newer cards, marked <span class="tag">card page</span>, are from 17Lands' ${pageLink(i, "card data page")}, as of ${esc(i.imported.date)}. Their win rates count all players${gap}.`
       : `Cards added since show "no data"; 17Lands' ${pageLink(i, "card data page")} can fill them in.`}`;
-  return `<div class="credit"><div class="note">${about}${chosen && !i.shown ? ` <b>There is no card data for ${esc(periodName(i.period))} yet. Press Refresh to get it.</b>` : ""}</div>
-  <div class="credit-actions">${refreshButton(i)}<button class="pill link" data-import="${esc(i.key)}" title="Add a CSV you exported on 17Lands' card data page, as the time period chosen here">Import CSV</button></div>
+  return `<div class="credit">${dataAge(i)}<div class="note">${about}</div>
+  <div class="credit-actions"><button class="pill link" data-import="${esc(i.key)}" title="Add a CSV you exported on 17Lands' card data page, as the time period chosen here">Import CSV</button></div>
   <label class="level" title="17Lands' own time periods. Those with a date have been downloaded."><span class="muted">Time period</span>
     <select data-period>${[{ name: "" }, ...i.periods].map((p) => `<option value="${p.name}"${p.name === (i.period || "") ? " selected" : ""}>${p.name ? periodName(p.name) + (p.date ? ` (${esc(p.date)})` : "") : "Public data"}</option>`).join("")}</select></label>
   ${levelSlider(i)}</div>`;

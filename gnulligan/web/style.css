@@ -216,6 +216,8 @@ button.fresh, button.fresh:hover { background: var(--accent); border-color: var(
 @media (max-width: 1200px) { .cols-draft { grid-template-columns: 1fr; } }
 .credit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-bottom: 14px; }
 .credit .note { margin: 0; flex: 1 0 100%; }
+.data-age { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.data-age span:first-child { flex: 1 1 240px; }
 .credit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; }
 .level { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .level input { width: 180px; accent-color: var(--accent); }

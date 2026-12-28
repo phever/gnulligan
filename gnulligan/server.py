@@ -171,11 +171,11 @@ class App:
             self.archetypes = archetypes.load()
             self.stats_version += 1
 
-    def import_card_page(self, key, text):
+    def import_card_page(self, key, text, saved=None):
         rated = self.ratings.get(key)
         if rated is None:
             raise ValueError("There are no ratings for this set yet.")
-        ratings.import_card_page(rated, text, self.period or ratings.usual_period(key))
+        ratings.import_card_page(rated, text, self.period or ratings.usual_period(key), saved)
         self._load_ratings(key)
         self.stats_version += 1
 
@@ -608,7 +608,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "That file is too big."}, 400)
             try:
                 text = self.rfile.read(size).decode("utf-8")
-                self.app.import_card_page(tuple(parse_qs(url.query).get("set", [""])[0].split("/")), text)
+                query = parse_qs(url.query)
+                saved = min(float(query.get("saved", ["inf"])[0]), time.time())
+                self.app.import_card_page(tuple(query.get("set", [""])[0].split("/")), text, saved)
             except ValueError as e:  # includes text that isn't UTF-8
                 return self._json({"error": str(e)}, 400)
             return self._json({"ok": True})

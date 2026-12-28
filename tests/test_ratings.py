@@ -168,6 +168,12 @@ class CardPageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ratings.import_card_page(rated(), self.page("Bear", "X", "Y"), "LAST_WEEK")
 
+    def test_imported_page_is_as_old_as_its_file(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ratings.paths, "data_dir", return_value=folder):
+            r = rated()
+            ratings.import_card_page(r, self.page("Bear"), "LAST_WEEK", 1_000_000)
+            self.assertEqual(os.path.getmtime(ratings.page_path(r.key, "LAST_WEEK")), 1_000_000)
+
 
 class DeckNumbersTest(unittest.TestCase):
     def test_colors_come_from_the_main_deck(self):
