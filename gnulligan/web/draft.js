@@ -17,7 +17,7 @@ function draftPack(p, underway = false) {
   if (!p.cards.length) return `<div class="faint">This pack isn't in Arena's log. You took ${p.picked.map(cardName).join(", ")}.</div>`;
   const hasChance = p.cards.some((c) => c.chance != null);
   const row = (c) => `<tr${c.fate === "gone" ? ` class="dim"` : ""}><td style="width:90px">${mana(c.card.mana)}</td>
-    <td>${cardName(c.card)}${c.took_later ? ` <span class="tag">you took it at pick ${p.back_at}</span>` : ""}</td>
+    <td>${cardName(c.card)}${c.took_later ? ` <span class="tag">you took it at pick ${p.back_at}</span>` : ""}${affinityTags(c.card)}</td>
     <td class="muted">${esc(c.card.types.join(" "))}</td>
     ${hasChance ? `<td class="r num">${pct(c.chance, 0)}</td>` : ""}</tr>`;
   const groups = FATES.map(([fate, label]) => [!fate && underway ? "Passed" : label(p), p.cards.filter((c) => c.fate === fate)]).filter(([, cards]) => cards.length);
