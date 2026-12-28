@@ -53,6 +53,9 @@ What it keeps, all without any setup:
   compares the suggestion with what you played. Combos you have every piece of are kept together
   and named. They come from [Commander Spellbook](https://commanderspellbook.com), whose list
   gnulligan downloads once a month (36 MB, kept as 1 MB), and a short list of its own.
+- **Earlier packs.** While drafting, the arrows beside the current pack step back through the packs
+  you passed: what you took, what wheeled and what the others took. The button next to them
+  returns to the current pack, and lights up when a new one arrives.
 - **The current draft.** Between games of a draft, the Live page shows your whole deck and
   sideboard by card type and mana value, with 17Lands' numbers and your own record for each
   card, the mana curve and every game played with the deck.

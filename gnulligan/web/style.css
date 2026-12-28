@@ -194,6 +194,8 @@ button {
   border-radius: 8px; padding: 5px 12px; cursor: pointer;
 }
 button:hover, button.active { background: var(--surface-3); color: var(--text); }
+button[data-look]:disabled { opacity: 0.4; cursor: default; }
+button.fresh, button.fresh:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .wide { overflow-x: auto; }
 .wide .meter { width: 36px; }
 .wide td:nth-child(2) { min-width: 190px; }

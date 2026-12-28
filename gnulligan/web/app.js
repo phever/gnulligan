@@ -352,8 +352,8 @@ const pickNo = (x) => (x == null ? "—" : x.toFixed(1));
 
 // The three cards strong players would most likely take here, with the numbers behind them.
 // `took` marks our pick when looking back at a draft.
-function topPicks(top, pack, rated, info, took = []) {
-  if (!top.length) return `<div class="panel"><h2>Top picks</h2><div class="faint">No data for the cards in this pack.</div></div>`;
+function topPicks(top, pack, rated, info, took = [], title = "Top picks") {
+  if (!top.length) return `<div class="panel"><h2>${title}</h2><div class="faint">No data for the cards in this pack.</div></div>`;
   const cards = new Map(pack.map((c) => [c.id, c]));
   const unrated = pack.filter((c) => !rated.has(c.id) && !/^(Plains|Island|Swamp|Mountain|Forest)$/.test(c.name)).length;
   const line = (label, value, about = "") => `<div${about ? ` title="${esc(about)}"` : ""}><span class="muted">${label}</span><span class="num">${value}</span></div>`;
@@ -378,7 +378,7 @@ function topPicks(top, pack, rated, info, took = []) {
       ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${cardName({ name })} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
     </div>`;
   };
-  return `<div class="panel"><h2>Top picks</h2>
+  return `<div class="panel"><h2>${title}</h2>
     <div class="note">Ranked by what ${players(info)} would take, given your picks. In testing their pick was one of the three ${pct(info.top3, 0)} of the time.${unrated > 0 ? ` <b>${unrated} card${unrated > 1 ? "s" : ""} in this pack ${unrated > 1 ? "have" : "has"} no data and can't be ranked.</b>` : ""}</div>
     <div class="top-picks">${top.map(box).join("")}</div></div>`;
 }
@@ -431,19 +431,66 @@ function deckShape(ratings) {
       <div class="bins">${bins.map((b) => `<span class="bin num${b.count === ratings.mine[kind] ? " on" : ""}" title="${b.games.toLocaleString()} games">${b.count}<b>${pct(b.wr, 0)}</b></span>`).join("")}</div></div>`).join("")}`;
 }
 
+// ---------- looking back at the live draft's earlier packs ----------
+
+let past = { id: null, stamp: null, picks: [] }; // the live draft's picks, as /api/draft gives them
+let lookBack = null; // {id, at, left}: the earlier pack on screen, and the pack that was current when we left it
+
+const packAt = (d) => `${d.pack_number}.${d.pick_number}`;
+
+// The packs before the current one, oldest first. Asked for again after each pick and each new pack.
+function pastPacks(d) {
+  const stamp = `${d.draft_id} ${packAt(d)} ${d.picks.length}`;
+  if (d.draft_id && packAt(d) !== "1.1" && past.stamp !== stamp) {
+    past = { id: d.draft_id, stamp, picks: past.id === d.draft_id ? past.picks : [] };
+    getJSON("/api/draft?id=" + encodeURIComponent(d.draft_id)).then((got) => {
+      if (past.stamp !== stamp) return; // another pack came meanwhile
+      past.picks = got.picks;
+      if (state.view === "live") $("#view").innerHTML = renderLive();
+    }, () => {}); // none of this draft's picks are known, or the server is gone, which the header says
+  }
+  if (past.id !== d.draft_id) return [];
+  return past.picks.filter((p) => p.pack < d.pack_number || (p.pack === d.pack_number && p.pick < d.pick_number));
+}
+
+function packButtons(d, packs, at) {
+  const button = (to, label, title, off, css = "") => `<button data-look="${to}" title="${title}"${css}${off ? " disabled" : ""}>${label}</button>`;
+  const fresh = at < packs.length && lookBack.left !== packAt(d);
+  return `<div class="chips">${button(at - 1, "◀", "Previous pack", at === 0)}${button(at + 1, "▶", "Next pack", at === packs.length)}${
+    button(packs.length, fresh ? "New pack" : "Current pack", fresh ? "A new pack has arrived: go to it" : "Return to the current pack", at === packs.length, fresh ? ` class="fresh"` : "")}</div>`;
+}
+
+window.addEventListener("click", (ev) => {
+  const to = ev.target.closest?.("button[data-look]")?.dataset.look;
+  const d = state.live?.draft;
+  if (to === undefined || !d) return;
+  const p = pastPacks(d)[to];
+  lookBack = p ? { id: d.draft_id, at: `${p.pack}.${p.pick}`, left: lookBack?.left ?? packAt(d) } : null;
+  hidePic();
+  $("#view").innerHTML = renderLive();
+  if (ev.detail === 0) $(`button[data-look="${p ? +to + 1 : to - 1}"]`)?.focus(); // from the keyboard: stay on the buttons
+});
+
 function renderDraft(d) {
   const picked = d.picks.flatMap((p) => p.picked);
   const counts = {};
   for (const c of picked) for (const k of c.colors || "C") counts[k] = (counts[k] || 0) + 1;
   const pack = [...d.pack].sort((a, b) => (a.colors || "Z").localeCompare(b.colors || "Z") || a.mv - b.mv);
   const r = d.ratings;
+  const packs = pastPacks(d);
+  if (lookBack && lookBack.id !== d.draft_id) lookBack = null;
+  const found = lookBack ? packs.findIndex((p) => `${p.pack}.${p.pick}` === lookBack.at) : -1;
+  if (found < 0) lookBack = null;
+  const at = found < 0 ? packs.length : found; // packs.length: the current pack
+  const old = packs[at];
   return `
   <div class="live-head"><div><div class="title">Drafting · Pack ${d.pack_number} Pick ${d.pick_number}</div><div class="meta">${esc(d.event || "")}</div></div></div>
   ${r ? credit(r.info) : noRatings(d.fetching)}
   ${r?.bots ? `<div class="notice" style="margin-bottom:16px">These numbers come from drafts between people. Bots pick differently, so wheel chances are left out and pick timing is only a rough guide.</div>` : ""}
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
-    <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info) : ""}<div class="panel"><h2>Current pack · ${pack.length} cards</h2>
-      ${r ? packTable(pack, r, d.gone) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}${goneRows(d.gone, 4)}</tbody></table>`}
+    <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info, [], old ? "Top picks · current pack" : "Top picks") : ""}<div class="panel">
+      <div class="deck-head"><h2>${old ? `Pack ${old.pack} Pick ${old.pick} · ${old.cards.length}` : `Current pack · ${pack.length}`} cards</h2>${packButtons(d, packs, at)}</div>
+      ${old ? draftPack(old, old.pack === d.pack_number) : r ? packTable(pack, r, d.gone) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}${goneRows(d.gone, 4)}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>
