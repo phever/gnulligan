@@ -12,13 +12,15 @@ const FATES = [
   [null, () => "Passed; this pack didn't come back"],
 ];
 
-function draftPack(p) {
+// `underway`: the pack may still come back, so nothing is said about whether it did.
+function draftPack(p, underway = false) {
+  if (!p.cards.length) return `<div class="faint">This pack isn't in Arena's log. You took ${p.picked.map(cardName).join(", ")}.</div>`;
   const hasChance = p.cards.some((c) => c.chance != null);
   const row = (c) => `<tr${c.fate === "gone" ? ` class="dim"` : ""}><td style="width:90px">${mana(c.card.mana)}</td>
     <td>${cardName(c.card)}${c.took_later ? ` <span class="tag">you took it at pick ${p.back_at}</span>` : ""}</td>
     <td class="muted">${esc(c.card.types.join(" "))}</td>
     ${hasChance ? `<td class="r num">${pct(c.chance, 0)}</td>` : ""}</tr>`;
-  const groups = FATES.map(([fate, label]) => [label(p), p.cards.filter((c) => c.fate === fate)]).filter(([, cards]) => cards.length);
+  const groups = FATES.map(([fate, label]) => [!fate && underway ? "Passed" : label(p), p.cards.filter((c) => c.fate === fate)]).filter(([, cards]) => cards.length);
   return `<table><thead><tr><th></th><th>Card</th><th></th>${hasChance ? `<th class="r" title="How often the card comes back when passed at this pick">Usually wheels</th>` : ""}</tr></thead>
     <tbody>${groups.map(([label, cards]) => `<tr><td colspan="${hasChance ? 4 : 3}" class="fate">${label} · ${cards.length}</td></tr>${cards.map(row).join("")}`).join("")}</tbody></table>`;
 }
@@ -45,7 +47,7 @@ async function renderDraftReplay(root, id, step) {
       ${p.first_seen ? `<div class="panel"><h2>Since you saw this pack at pick ${p.first_seen}</h2><div class="note">The other drafters took these ${p.gone_since.length} cards:</div>
         <div class="chips">${p.gone_since.map((c) => chip(c)).join("")}</div></div>` : ""}
       ${d.info && p.cards.length ? topPicks(p.top, p.cards.map((c) => c.card), new Set(p.cards.filter((c) => c.rated).map((c) => c.card.id)), d.info, p.picked.map((c) => c.id)) : ""}
-      <div class="panel"><h2>The pack · ${p.cards.length} cards</h2>${p.cards.length ? draftPack(p) : `<div class="faint">This pack isn't in Arena's log. You took ${p.picked.map(cardName).join(", ")}.</div>`}</div>
+      <div class="panel"><h2>The pack · ${p.cards.length} cards</h2>${draftPack(p)}</div>
     </section>
     <section class="panel"><h2>Picks</h2><div class="scroll"><table><tbody>${d.picks.map((x, i) => {
       const wheeled = x.cards.filter((c) => c.fate === "wheeled").length;
