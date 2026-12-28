@@ -47,13 +47,20 @@ class FindsTest(unittest.TestCase):
             "an instant or sorcery card with mana value 1": "1 cost instants or sorceries",
             "up to two artifact, creature, and/or enchantment cards with mana value 1 or less":
                 "0–1 cost artifacts, creatures or enchantments",
+            "an artifact card": "artifacts", "an Equipment card": "Equipment cards",
+            "an Equipment card with mana value 3 or less": "0–3 cost Equipment cards",
+            "a green creature card with mana value X or less": "green creatures",
+            "an artifact creature card with mana value 3 or less": "0–3 cost artifact creatures",
+            "any number of Dragon creature cards": "Dragon creatures",
         }.items():
             self.assertEqual(self.finds(what)["label"], label, what)
-        # Any card, any mana value, or a kind of card we can't tell apart: better nothing than something wrong.
-        for what in ("a card", "a basic land card", "an artifact card", "a creature card with mana value X or less",
-                     "an Equipment card with mana value 3 or less", "a green creature card with mana value 1 or less",
-                     "an artifact creature card with mana value 3 or less", "a creature card with mana value 1, 2, or 3",
-                     "a creature card with mana value 0 or 2",
+        # Any card, lands (every deck has some) or a kind of card we can't tell apart: better nothing than something wrong.
+        for what in ("a card", "a basic land card", "a Forest or Plains card", "a creature or land card",
+                     "a blue or black creature card", "a black card",
+                     "a creature card with mana value 1, 2, or 3", "a creature card with mana value 0 or 2",
+                     "a creature card with toughness 2 or less", "a card named Chandra", "a nonland permanent card",
+                     "a non-Human creature card with mana value X or less", "an Aura card and/or an Equipment card",
+                     "an artifact card with a mana ability or a basic land card",
                      "an artifact card with mana value equal to 1 plus the sacrificed artifact's mana value"):
             self.assertIsNone(self.finds(what), what)
 
@@ -68,8 +75,18 @@ class FindsTest(unittest.TestCase):
             ("Mind Stone", "o2", ["Artifact"], (False, False)), ("Ornithologist", "o1", ["Creature"], (False, False)),
         ]:
             mana = cards.parse_mana(mana)
-            card = {"name": name, "mana": mana, "mv": cards.mana_value(mana), "types": types}
+            card = {"name": name, "mana": mana, "mv": cards.mana_value(mana), "types": types, "colors": ""}
             self.assertEqual((cards.is_found(saga, card), cards.is_found(mage, card)), found, name)
+
+    def test_every_word_of_a_kind_must_fit(self):
+        card = lambda types, colors="", subtypes=(): {
+            "mana": ["2"], "mv": 2, "types": types, "colors": colors, "subtypes": list(subtypes)}
+        for what, yes, no in [
+            ("an Equipment card", card(["Artifact"], subtypes=["Equipment"]), card(["Artifact"])),
+            ("a green creature card", card(["Creature"], "WG"), card(["Creature"], "W")),
+            ("an artifact creature card", card(["Artifact", "Creature"]), card(["Artifact"])),
+        ]:
+            self.assertEqual([cards.is_found(self.finds(what), c) for c in (yes, no)], [True, False], what)
 
 
 if __name__ == "__main__":

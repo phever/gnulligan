@@ -378,9 +378,15 @@ function noRatings(fetching) {
 const affinityNames = (names) => [...new Set(names)].map((name) => {
   const n = names.filter((x) => x === name).length;
   return cardName({ name }) + (n > 1 ? ` ×${n}` : "");
-}).join(" · "); // names have commas
-const affinityTags = ({ affinity: a }) => (!a ? "" : `${a.finds ? ` <span class="tag">finds ${esc(a.finds)}: ${a.have.length ? affinityNames(a.have) : "none picked yet"}</span>` : ""}${a.by.length ? ` <span class="tag">found by your ${affinityNames(a.by)}</span>` : ""}`);
-const affinityLines = ({ affinity: a }) => (!a ? "" : `${a.finds ? `<div class="tp-mates"><span class="muted">Finds ${esc(a.finds)}:</span> ${a.have.length ? affinityNames(a.have) : `<span class="faint">none picked yet</span>`}</div>` : ""}${a.by.length ? `<div class="tp-mates"><span class="muted">Found by your</span> ${affinityNames(a.by)}</div>` : ""}`);
+}); // joined by dots: names have commas
+const affinityAll = (names) => affinityNames(names).join(" · ");
+// Tinker finds every artifact, so the pack list names only a few.
+const affinityFew = (names) => {
+  const all = affinityNames(names);
+  return all.slice(0, 4).join(" · ") + (all.length > 4 ? ` and ${all.length - 4} more` : "");
+};
+const affinityTags = ({ affinity: a }) => (!a ? "" : `${a.finds ? ` <span class="tag">finds ${esc(a.finds)}: ${a.have.length ? affinityFew(a.have) : "none picked yet"}</span>` : ""}${a.by.length ? ` <span class="tag">found by your ${affinityFew(a.by)}</span>` : ""}`);
+const affinityLines = ({ affinity: a }) => (!a ? "" : `${a.finds ? `<div class="tp-mates"><span class="muted">Finds ${esc(a.finds)}:</span> ${a.have.length ? affinityAll(a.have) : `<span class="faint">none picked yet</span>`}</div>` : ""}${a.by.length ? `<div class="tp-mates"><span class="muted">Found by your</span> ${affinityAll(a.by)}</div>` : ""}`);
 
 const rateCell = (t) => (!t ? `<span class="faint">—</span>` : t.wr == null ? `<span class="faint" title="Too few games">— <span class="n">${t.games}</span></span>` : `${pct(t.wr)} <span class="n">${t.games.toLocaleString()}</span>`);
 const pickNo = (x) => (x == null ? "—" : x.toFixed(1));

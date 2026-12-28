@@ -258,7 +258,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(at(1, 5, [1, 3], "PickTwoDraft_X"), [(1, True), (2, False)])
 
     def test_live_pack_shows_affinity_without_ratings(self):
-        finds = {"types": ["Creature"], "least": 0, "most": 1, "cost": False, "label": "0–1 cost creatures"}
+        finds = {"kinds": [["creature"]], "least": 0, "most": 1, "cost": False, "label": "0–1 cost creatures"}
         plain = self.app.db.get
         self.app.db.get = lambda grp: {**plain(grp), **({"finds": finds} if grp == 7 else {})}
         draft = self.app.tracker._ensure_draft("a", "CubeDraft_X_20260101")
