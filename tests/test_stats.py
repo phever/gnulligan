@@ -253,6 +253,19 @@ class DraftDeckTest(unittest.TestCase):
         self.assertIsNone(building(picks=picks + self.draft("b", 200, [4])))
         self.assertIsNone(building(picks=[]))
 
+    def test_affinity_with_the_picks_before(self):
+        db = FakeDB()
+        db.cards[5] = {**db.cards[LAND], "id": 5, "name": "Saga", "finds": {
+            "types": ["Creature"], "least": 0, "most": 1, "cost": False, "label": "0–1 cost creatures"}}
+        pick = lambda n, picked, pack: {"draft_id": "d1", "event": "E", "pack_number": 1, "time": n,
+                                        "pick_number": n, "picked": [picked], "pack": pack}
+        d = stats.draft_replay([pick(1, A, [A, 5]), pick(2, 5, [5, B]), pick(3, A_ALT, [A_ALT, B])], db, cards.ClientText())
+        shown = [[c["card"]["affinity"] for c in p["cards"]] for p in d["picks"]]
+        saga = {"finds": "0–1 cost creatures", "have": [], "by": []}
+        self.assertEqual(shown, [[None, saga], [{**saga, "have": ["A"]}, None],
+                                 [{"finds": None, "have": [], "by": ["Saga"]}, None]])
+        self.assertNotIn("affinity", db.cards[A])  # the card itself is shared by every view
+
 
 if __name__ == "__main__":
     unittest.main()

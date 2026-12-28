@@ -66,6 +66,32 @@ def fetched(texts):
     return None
 
 
+def finds(texts):
+    """What a card like Urza's Saga searches your library for: cards of some types at set mana values, or None.
+    "cost": only cards whose mana cost is just that number, not {W}, {X} or none; "most" None: no limit."""
+    for text in texts:
+        m = re.search(r"earch your library[^.]*? (?:an?|up to \w+) ((?:[a-z/]+,? )+)cards? with mana (value|cost) ([^,.]+)", text)
+        limit = m and re.fullmatch(r"(\d+)(?: or (less|greater|\d+))?", re.sub(r"\{o(\d+)\}", r"\1", m.group(3)))
+        types = [w.capitalize() for w in re.findall("[a-z]+", m.group(1)) if w not in ("and", "or")] if limit else []
+        if types and set(types) <= set(TYPE_NAMES.values()):
+            first, other = limit.groups()
+            least = 0 if other == "less" else int(first)
+            most = None if other == "greater" else int(other if other and other.isdigit() else first)
+            span = "%d+" % least if most is None else "%d" % most if least == most else "%d–%d" % (least, most)
+            plural = ["sorceries" if t == "Sorcery" else t.lower() + "s" for t in types]
+            named = " or ".join([", ".join(plural[:-1]), plural[-1]] if plural[:-1] else plural)
+            return {"types": types, "least": least, "most": most, "cost": m.group(2) == "cost",
+                    "label": "%s cost %s" % (span, named)}
+    return None
+
+
+def is_found(finds, card):
+    """Is `card` one that finds() describes?"""
+    return (not set(finds["types"]).isdisjoint(card["types"]) and finds["least"] <= card["mv"]
+            and (finds["most"] is None or card["mv"] <= finds["most"])
+            and (not finds["cost"] or card["mana"] == [str(card["mv"])]))
+
+
 class CardDB:
     def __init__(self, path=None):
         self.cards = {}
@@ -117,6 +143,7 @@ class CardDB:
                     "produces": made_mana(said, 5 in type_ids, _ints(subs or "")),
                     "land_types": "".join(LAND_SUBTYPES.get(t, "") for t in _ints(subs or "")),
                     "fetches": fetched(said) if 5 in type_ids else None,
+                    "finds": finds(said),
                 }
             for grp, halves in split.items():
                 self.cards[grp]["halves"] = [self.cards[h]["mana"] for h in halves if h in self.cards]
