@@ -33,10 +33,9 @@ class InstallsTest(unittest.TestCase):
         self.assertTrue(paths.find_card_db(b).startswith(b + os.sep))
         self.assertTrue(paths.find_log_dir().startswith(self.libs[0] + os.sep))
 
-    def test_log_kept_in_a_library_without_an_install(self):
-        old = os.path.join(self.libs[2], paths.LOG_SUBDIR)
-        os.makedirs(old)
-        self.assertEqual(paths.find_log_dir(self.libs[3]), old)
+    def test_leftover_log_is_not_taken_for_a_new_install(self):
+        os.makedirs(os.path.join(self.libs[2], paths.LOG_SUBDIR))
+        self.assertFalse(paths.installs()[3]["usable"])
 
     def test_only_a_usable_install_is_saved(self):
         app = App("", ":memory:", None, None)
@@ -46,6 +45,10 @@ class InstallsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.set_install(bad)
         self.assertEqual(app.settings()["saved"], self.libs[1])
+        app.fetching["set"] = "working"
+        with self.assertRaises(ValueError):
+            app.set_install(None)
+        app.fetching["set"] = "done"
         app.set_install(None)
         self.assertIsNone(app.settings()["saved"])
 

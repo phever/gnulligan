@@ -34,7 +34,7 @@ def main():
         sys.exit("Arena's card database (Raw_CardDatabase_*.mtga) was not found.")
 
     app = server.App(log_dir, db_path, card_db, paths.find_client_text(install),
-                     archives=paths.find_archived_logs(), install=install)
+                     archives=paths.find_archived_logs(), install=install, log_dir_given=bool(args.log_dir))
     threading.Thread(target=app.run, daemon=True).start()
     url = "http://%s:%d/" % (args.host, args.port)
     print("gnulligan: reading", log_dir, flush=True)

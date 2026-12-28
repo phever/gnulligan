@@ -55,9 +55,11 @@ REFRESH_EVERY = 600  # seconds between requests to 17Lands for the same set's ca
 
 
 class App:
-    def __init__(self, log_dir, db_path, card_db_path, client_text_path, archives=(), install=None):
+    def __init__(self, log_dir, db_path, card_db_path, client_text_path, archives=(), install=None,
+                 log_dir_given=False):
         self.log_dir = log_dir
         self.install = install  # the Steam library chosen in the settings, or None: automatic
+        self.log_dir_given = log_dir_given  # with --log-dir, so there is no install to choose
         self.started = time.time()
         self.archives = archives
         self.store = store.Store(db_path)
@@ -208,9 +210,13 @@ class App:
 
     def settings(self):
         return {"installs": paths.installs(), "install": self.install, "saved": self.store.get_meta("install"),
-                "log_dir": self.log_dir, "started": self.started}
+                "log_dir": self.log_dir, "log_dir_given": self.log_dir_given, "started": self.started}
 
     def set_install(self, path):
+        if self.log_dir_given:
+            raise ValueError("gnulligan was started with --log-dir, which decides the log to follow.")
+        if "working" in list(self.fetching.values()):  # a restart would leave the download running unseen
+            raise ValueError("Draft ratings are being downloaded. Try again in a few minutes.")
         if path and not any(i["path"] == path and i["usable"] for i in paths.installs()):
             raise ValueError("Arena can't be used from that folder.")
         self.store.set_meta("install", path)
@@ -577,6 +583,9 @@ class Handler(BaseHTTPRequestHandler):
             self.app.set_period(period)
             return self._json({"ok": True})
         if url.path == "/api/install":
+            # Other websites can post here too, but not with a header of their own.
+            if not self.headers.get("X-Gnulligan"):
+                return self._json({"error": "expected an X-Gnulligan header"}, 403)
             try:
                 self.app.set_install(parse_qs(url.query).get("path", [None])[0])
             except ValueError as e:

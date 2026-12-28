@@ -43,11 +43,7 @@ def steam_libraries():
 
 def find_log_dir(install=None):
     """The first log folder in any library, or the one that belongs to an install."""
-    libraries = steam_libraries()
-    if install:
-        # Normally next to the install; else in a library that has no install of its own.
-        libraries = [install] + [lib for lib in libraries if not find_card_db(lib)]
-    for library in libraries:
+    for library in [install] if install else steam_libraries():
         path = os.path.join(library, LOG_SUBDIR)
         if os.path.isdir(path):
             return path
