@@ -883,8 +883,9 @@ def page_path(key, period):
     return "%s-card-page-%s.csv" % (ratings_path(key)[:-len(".json")], period)
 
 
-def import_card_page(rated, text, period):
-    """Save a CSV from 17Lands' card data page to go with a set's ratings."""
+def import_card_page(rated, text, period, saved=None):
+    """Save a CSV from 17Lands' card data page to go with a set's ratings. saved: when it was
+    exported, if not now; the file's time tells how old the data is."""
     names = {_norm(n) for n in read_card_page(text)}
     old = {_norm(n) for n in rated.data["names"][:rated.first_new]} - {_norm(n) for n in BASICS}
     if len(names & old) < len(names) / 2:
@@ -892,6 +893,8 @@ def import_card_page(rated, text, period):
     path = page_path(rated.key, period)
     with open(path + ".part", "w", encoding="utf-8") as f:
         f.write(text)
+    if saved:
+        os.utime(path + ".part", (saved, saved))
     os.replace(path + ".part", path)
 
 

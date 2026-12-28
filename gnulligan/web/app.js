@@ -293,7 +293,8 @@ window.addEventListener("click", (ev) => {
   input.type = "file";
   input.accept = ".csv";
   input.addEventListener("change", async () => {
-    const res = await fetch("/api/import?set=" + encodeURIComponent(button.dataset.import), { method: "POST", body: input.files[0] });
+    const file = input.files[0]; // its date is about when it was exported
+    const res = await fetch(`/api/import?set=${encodeURIComponent(button.dataset.import)}&saved=${file.lastModified / 1000}`, { method: "POST", body: file });
     if (!res.ok) alert((await res.json()).error);
   });
   input.click();
@@ -306,19 +307,20 @@ const STALE_DAYS = 3; // 17Lands adds new games to its card data page every day
 const daysOld = (date) => Math.max(0, Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date + "T00:00")) / 864e5));
 function age(date) {
   const days = daysOld(date);
-  return days === 0 ? "today" : days === 1 ? "yesterday" : days < 60 ? `${days} days ago` : days < 730 ? `${Math.round(days / 30.44)} months ago` : `${Math.floor(days / 365.25)} years ago`;
+  return days === 0 ? "today" : days === 1 ? "yesterday" : days < 60 ? `${days} days ago` : days < 731 ? `${Math.round(days / 30.44)} months ago` : `${Math.floor(days / 365.25)} years ago`;
 }
 
 // How old the numbers on screen are, and a nudge to refresh them when that would help.
 function dataAge(i) {
   const got = i.periods.find((p) => p.name === refreshPeriod(i)).date;
-  const stale = !got || daysOld(got) >= STALE_DAYS;
+  const newest = i.shown || i.period || got > i.to ? got : i.to;
+  const stale = !newest || (daysOld(newest) >= STALE_DAYS && !(i.shown && i.period === "FIRST_WEEK")); // that week is over
   const publicAge = `public data that ended ${age(i.to)}`;
   const text = i.shown ? `<b>Card data from ${age(got)}.</b>${stale ? " It's getting old: press Refresh for the latest win rates." : ""}`
     : i.period ? `<b>No card data for ${esc(periodName(i.period))} yet.</b> You're seeing ${publicAge}. Press Refresh to get it.`
-    : `<b>You're seeing ${publicAge}.</b> ${stale
-      ? `${got ? `Newer cards were last refreshed ${age(got)}.` : "Cards added since have no numbers."} Press Refresh to get the latest, then choose a time period for current win rates on every card.`
-      : `Newer cards were refreshed ${age(got)}. Choose a time period for current win rates on every card.`}`;
+    : `<b>You're seeing ${publicAge}.</b>${got ? ` The card data page was last refreshed ${age(got)}.` : ""}${stale
+      ? " Press Refresh to get the latest, then choose a time period for current win rates on every card."
+      : got ? " Choose a time period for current win rates on every card." : ""}`;
   return `<div class="data-age${stale ? " notice" : ""}"><span>${text}</span>${refreshButton(i)}</div>`;
 }
 
