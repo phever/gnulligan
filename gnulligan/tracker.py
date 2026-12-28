@@ -15,6 +15,11 @@ What the log provides (Detailed Logs on):
   registered for which event.
 - ``==> DeckUpsertDeckV3`` / ``EventSetDeckV3``: a deck's full list, logged when it is
   saved in the deck builder and when it is picked for a queue.
+- ``STATE CHANGED``: the connection to the match. It ends up ``Disconnected`` after every
+  finished match too; before the final result it means we were cut off.
+- ``<== EventGetActiveMatches``: the matches we can go back to, asked at login and before
+  each match. Arena logs no result for a match that ended without us, but the wins and
+  losses in ``EventGetCoursesV2`` show how it counted.
 """
 
 import json
@@ -32,6 +37,7 @@ RESPONSE = re.compile(r"^<== (\w+)\(", re.M)
 BEST_OF = {"MatchWinCondition_SingleElimination": 1, "MatchWinCondition_Best2of3": 3,
            "MatchWinCondition_Best3of5": 5}
 CARD_OBJECTS = ("GameObjectType_Card", "GameObjectType_SplitCard")
+DISCONNECTED = "Disconnected"  # our own reason for a game's end; Arena's start with ResultReason_
 
 
 def _ts(obj):
@@ -76,7 +82,18 @@ def _course_deck(course):
         "deck_id": summary.get("DeckId"),
         "deck_name": summary.get("Name"),
         "main": main,
+        # Arena leaves these out while they are 0.
+        "wins": course.get("CurrentWins") or 0,
+        "losses": course.get("CurrentLosses") or 0,
     }
+
+
+def _opponent(match, seat):
+    """(name, whether it is a bot) of the other player."""
+    for player in match.get("players") or []:
+        if player.get("systemSeatId") != seat:
+            return player.get("playerName"), bool(player.get("isBotPlayer"))
+    return None, False
 
 
 class Game:
@@ -228,7 +245,7 @@ class Tracker:
         self.match = None
         self.connect = {"seat": None, "deck": None, "sideboard": None, "registered": None}
         self.game = None
-        self.suspended = None  # a game cut off by Arena closing, in case it reconnects
+        self.dropped = None  # the match we were cut off from last; see _drop
         self.last_game = None
         self.draft = None
         self.draft_event = None  # of the last draft joined
@@ -240,8 +257,7 @@ class Tracker:
 
     def new_session(self):
         """Arena restarted: a game or draft left open in the old log is over."""
-        if self.game is not None and self.game.started and not self.game.finished:
-            self.suspended = self.game
+        self._drop()
         self.match = None
         self.game = None
         self.connect = {"seat": None, "deck": None, "sideboard": None, "registered": None}
@@ -279,6 +295,9 @@ class Tracker:
             if obj:
                 self._time(obj)
                 self._room(obj.get("matchGameRoomStateChangedEvent", {}).get("gameRoomInfo", {}))
+        elif "STATE CHANGED" in header:
+            if (entry.json() or {}).get("new") == "Disconnected":
+                self._drop()
         elif "Draft.Notify" in header:
             obj = entry.json()
             if obj:
@@ -316,20 +335,57 @@ class Tracker:
     def _changed(self):
         self.version += 1
 
+    # ---- lost connections ----------------------------------------------
+
+    def _drop(self):
+        """We are cut off from the match in progress, if there is one: the connection failed or
+        Arena closed. It is "cut" while Arena may still get back to it, "over" once Arena has no
+        such match any more, and "settled" when we know, or can't know, how it counted."""
+        match, game = self.match, self.game
+        if match is None or match["results"] is not None:
+            return
+        if self.dropped is None or self.dropped["match"]["match_id"] != match["match_id"]:
+            if game is not None and game.match_id != match["match_id"]:
+                game = None  # cut off before the match's first game began
+            self.dropped = {"match": match, "game": game, "at": self.now, "state": "cut", "won": None}
+            self._changed()
+
+    def _settle(self):
+        """The dropped match is over: read its result off the event's record."""
+        dropped, match, game = self.dropped, self.dropped["match"], self.dropped["game"]
+        before, after = match["course"], self.courses.get(match["event_id"])
+        won = None
+        if before and after:
+            won = {(1, 0): True, (0, 1): False}.get(
+                (after["wins"] - before["wins"], after["losses"] - before["losses"]))
+        dropped.update(state="settled", won=won)
+        if match is self.match:
+            self.match = self.game = None
+        if won is not None:
+            self.on_match(match["match_id"], won)
+        if game is not None and game.started and not game.finished:
+            self._save(game, match, won, DISCONNECTED, dropped["at"])
+        self._changed()
+
     # ---- lobby responses ----------------------------------------------
 
     def _response(self, name, entry):
         if name not in ("EventGetCoursesV2", "EventSetDeckV3", "EventJoin",
                         "RankGetCombinedRankInfo", "BotDraftDraftStatus",
                         "BotDraftDraftPick", "DraftCompleteDraft", "EventGetCourses",
-                        "EventSetDeck"):
+                        "EventSetDeck", "EventGetActiveMatches"):
             return
         obj = entry.json()
         if not obj:
             return
+        if (obj.get("MatchesV3") == [] and self.dropped and self.dropped["state"] == "cut"
+                and self.now > self.dropped["at"]):  # not from an older log that is read later
+            self.dropped["state"] = "over"
         if "Courses" in obj:
             for course in obj["Courses"]:
                 self._course(course)
+            if self.dropped and self.dropped["state"] == "over":
+                self._settle()
         elif "Course" in obj:
             self._course(obj["Course"])
         elif "InternalEventName" in obj:
@@ -446,7 +502,7 @@ class Tracker:
         # ConnectResp can arrive just before or just after the room's "Playing"
         # state, so a new match starts from the latest ConnectResp's seat and deck.
         self.match = {"match_id": match_id, "players": [], "event_id": None,
-                      "deck_name": None, "deck_id": None, "results": None,
+                      "deck_name": None, "deck_id": None, "course": None, "results": None,
                       "game_numbers": set(), "score": [], "opp_seen": {}, **self.connect}
 
     def _room(self, info):
@@ -467,11 +523,17 @@ class Tracker:
                 self.match["event_id"] = event
                 course = self.courses.get(event)
                 if course:
+                    self.match["course"] = course
                     self.match["deck_name"] = course["deck_name"]
                     self.match["deck_id"] = course["deck_id"]
         if state == "MatchGameRoomStateType_MatchCompleted":
             final = info.get("finalMatchResult") or {}
             self.match["results"] = final.get("resultList") or []
+            if self.dropped and self.dropped["match"]["match_id"] == self.match["match_id"]:
+                # Reconnected just to hear the result, perhaps after a restart.
+                self.game = self.game or self.dropped["game"]
+                self.match["seat"] = self.match["seat"] or self.dropped["match"]["seat"]
+                self.dropped = None
             # A game we were in when the match ended without a game-over state
             # (e.g. the opponent left) still gets its result from the match.
             if self.game and not self.game.finished and self.game.started:
@@ -552,8 +614,9 @@ class Tracker:
                     # A reconnect replays a game we already finished.
                     if game is not None and game.game_number == number and game.finished:
                         return
-                old, self.suspended = self.suspended, None
-                if (old is not None and (old.match_id, old.game_number) == (info["matchID"], number)
+                old = self.dropped and self.dropped["game"]
+                if (old is not None and old.started and not old.finished
+                        and (old.match_id, old.game_number) == (info["matchID"], number)
                         and (gs.get("gameStateId") or 0) > max(old.seen_gsids)):
                     self.game = old  # Arena restarted and rejoined the game it was in
                 else:
@@ -565,6 +628,12 @@ class Tracker:
         game = self.game
         if game is None:
             return
+        if self.dropped:  # back in it, or on to another match
+            if (self.dropped["match"]["match_id"] != game.match_id and self.dropped["state"] != "settled"
+                    and self.now > self.dropped["at"]):
+                self._settle()
+            self.dropped = None
+            self._changed()
         if game.seat is None and self.match is not None:
             game.seat = self.match["seat"]
         if info.get("superFormat"):
@@ -736,30 +805,21 @@ class Tracker:
             game.opp_seen.setdefault(grp, game.opp_turns)
 
     def _finish(self, result):
-        game = self.game
+        won = None if result.get("result") == "ResultType_Draw" else result.get("winningTeamId") == self.game.seat
+        self._save(self.game, self.match or {}, won, result.get("reason"), self.now)
+
+    def _save(self, game, match, won, reason, end):
         game.finished = True
-        game.end = self.now
-        winner = result.get("winningTeamId")
-        if result.get("result") == "ResultType_Draw":
-            game.won = None
-        else:
-            game.won = winner == game.seat
-        game.reason = result.get("reason")
+        game.won, game.reason, game.end = won, reason, end
         record = game.record()
-        match = self.match or {}
         record["event_id"] = match.get("event_id")
         record["deck_name"] = match.get("deck_name")
         record["deck_id"] = match.get("deck_id")
-        opponent, bot = None, False
-        for player in match.get("players") or []:
-            if player.get("systemSeatId") != game.seat:
-                opponent, bot = player.get("playerName"), bool(player.get("isBotPlayer"))
-        record["opponent"] = opponent
-        record["opponent_bot"] = bot
+        record["opponent"], record["opponent_bot"] = _opponent(match, game.seat)
         self.last_game = record
-        if self.match is not None:
+        if match:
             for grp in game.opp_seen:
-                self.match["opp_seen"].setdefault(grp, game.game_number)
+                match["opp_seen"].setdefault(grp, game.game_number)
         game.recorder.finish(game.won, game.reason)
         self.on_game(record)
         if game.recorder.frames:
@@ -772,10 +832,15 @@ class Tracker:
         game = self.game
         state = {"version": self.version, "detailed_logs": self.detailed_logs,
                  "rank": self.rank, "game": None, "draft": None, "between": None,
-                 "last_game": self.last_game}
+                 "dropped": None, "last_game": self.last_game}
         if self.draft and self.draft["pack"] is not None:
             state["draft"] = {k: self.draft[k] for k in
                               ("draft_id", "event", "pack", "pack_number", "pick_number", "picks")}
+        if self.dropped:
+            cut, cut_game = self.dropped["match"], self.dropped["game"]
+            state["dropped"] = {"opponent": _opponent(cut, cut["seat"])[0],
+                                "turn": cut_game and cut_game.turn, "at": self.dropped["at"],
+                                "settled": self.dropped["state"] == "settled", "won": self.dropped["won"]}
         match = self.match or {}
         if (game is not None and game.finished and match.get("results") is None
                 and (game.best_of or 1) > 1):
@@ -786,10 +851,7 @@ class Tracker:
                                 "opponent_bot": self.last_game["opponent_bot"],
                                 "format": (game.super_format or "").replace("SuperFormat_", "")}
         if game is not None and not game.finished:
-            opponent, bot = None, False
-            for player in match.get("players") or []:
-                if player.get("systemSeatId") != game.seat:
-                    opponent, bot = player.get("playerName"), bool(player.get("isBotPlayer"))
+            opponent, bot = _opponent(match, game.seat)
             state["game"] = {
                 "match_id": game.match_id,
                 "game_number": game.game_number,

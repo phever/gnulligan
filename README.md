@@ -64,6 +64,10 @@ What it keeps, all without any setup:
 - **Replays.** Every game can be stepped through on the Replay page, including the one being
   played: it follows the game live, and you can go back and return to the live position.
   Keys: ←/→ step, ↑/↓ turn, space plays. A replay shows only what Arena showed you.
+- **Lost connections.** When Arena loses its connection to a match, the Live page says so and
+  when it last heard from it. If the match ends without you, it is kept with its replay and
+  "Disconnected" as its end. Arena logs no result for it, so gnulligan reads that off your wins and
+  losses in the event before and after; if they don't settle it, the result shows as "?".
 - **Card pictures.** Hover over a card's name to see it. Your browser loads the picture from
   [Scryfall](https://scryfall.com) at that moment.
 

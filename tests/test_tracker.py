@@ -234,6 +234,171 @@ class MatchTest(unittest.TestCase):
             self.assertEqual(g["registered"]["companion"], {str(SIDE): 1})
 
 
+class DroppedTest(unittest.TestCase):
+    """The connection fails during turn 3 of a game whose event record was 6-2."""
+
+    def setUp(self):
+        self.games, self.matches, self.replays = [], {}, []
+        self.t = tracker.Tracker(on_game=self.games.append, on_match=self.matches.__setitem__,
+                                 on_replay=lambda record, replay: self.replays.append(replay))
+        whole = game_log()
+        cut = next(i for i, l in enumerate(whole.lines) if "GameOver" in l) - 1
+        self.first, self.rest = FakeLog(), whole.lines[cut:]
+        self.first.courses("Ladder", "deck-1", "Green Stuff", CurrentWins=6, CurrentLosses=2)
+        self.first.lines += whole.lines[4:cut]  # after the fixture's own course list
+        self.heard = whole.ts / 1000 - 3  # the last message before the three left out
+
+    def feed(self, log):
+        splitter = logfile.EntrySplitter()
+        for line in log.lines:
+            entry = splitter.feed(line)
+            if entry is not None:
+                self.t.process(entry)
+        self.t.process(splitter.flush())
+
+    def after(self, **record):
+        """Arena is started again: no match to go back to, and this event record."""
+        self.t.new_session()
+        log = FakeLog()
+        log.active_matches()
+        log.courses("Ladder", "deck-1", "Green Stuff", **record)
+        self.feed(log)
+
+    def test_lost_match_is_recorded(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        dropped = self.t.live()["dropped"]
+        self.assertEqual((dropped["opponent"], dropped["turn"], dropped["at"], dropped["settled"]),
+                         ("Opponent", 3, self.heard, False))
+        self.assertIsNotNone(self.t.live()["game"], "the table stays up while Arena reconnects")
+        self.assertEqual(self.games, [])
+
+        self.t.new_session()
+        self.assertFalse(self.t.live()["dropped"]["settled"], "Arena may still rejoin it after a restart")
+        self.after(CurrentWins=6, CurrentLosses=3)
+        (g,) = self.games
+        self.assertEqual((g["won"], g["reason"], g["end"]), (False, "Disconnected", self.heard))
+        self.assertEqual((g["opponent"], g["event_id"], g["deck_name"]), ("Opponent", "Ladder", "Green Stuff"))
+        self.assertEqual(self.matches, {MATCH: False})
+        self.assertEqual(len(self.replays), 1)
+        live = self.t.live()
+        self.assertEqual((live["dropped"]["settled"], live["dropped"]["won"], live["game"]), (True, False, None))
+        self.after(CurrentWins=6, CurrentLosses=3)
+        self.assertEqual(len(self.games), 1, "settled once")
+
+    def test_arena_closed_without_a_disconnect(self):
+        self.feed(self.first)
+        self.after(CurrentWins=7, CurrentLosses=2)
+        self.assertEqual((self.games[0]["won"], self.games[0]["reason"]), (True, "Disconnected"))
+
+    def test_unknown_result_is_not_guessed(self):
+        for record in ({"CurrentWins": 6, "CurrentLosses": 2}, {}, {"CurrentWins": 7, "CurrentLosses": 3}):
+            self.setUp()
+            self.feed(self.first)
+            self.after(**record)
+            self.assertEqual((len(self.games), self.games[0]["won"]), (1, None), record)
+            self.assertEqual(self.matches, {})
+
+    def test_arena_gives_up_without_a_restart(self):
+        self.first.disconnect()
+        self.first.active_matches()
+        self.first.courses("Ladder", "deck-1", "Green Stuff", CurrentWins=6, CurrentLosses=3)
+        self.feed(self.first)
+        self.assertIs(self.games[0]["won"], False)
+        self.assertIsNone(self.t.live()["game"])
+
+    def test_reconnecting_carries_on(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        back = FakeLog()
+        back.lines = self.rest
+        self.feed(back)
+        self.assertEqual([(g["won"], g["reason"]) for g in self.games], [(True, "ResultReason_Concede")])
+        self.assertIsNone(self.t.live()["dropped"])
+
+    def test_match_still_going_is_not_over(self):
+        self.feed(self.first)
+        self.t.new_session()
+        log = FakeLog()
+        log.active_matches([{"MatchId": MATCH}])
+        log.courses("Ladder", "deck-1", "Green Stuff", CurrentWins=6, CurrentLosses=2)
+        self.feed(log)
+        self.assertEqual(self.games, [])
+        self.assertFalse(self.t.live()["dropped"]["settled"])
+
+    def test_dropped_again_while_rejoining(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        self.t.new_session()
+        log = FakeLog()
+        log.active_matches([{"MatchId": MATCH}])
+        log.room(MATCH, "Ladder", "Opponent")
+        log.disconnect()
+        self.feed(log)
+        self.after(CurrentWins=6, CurrentLosses=3)
+        self.assertEqual([(g["won"], g["turns"], g["end"]) for g in self.games], [(False, 3, self.heard)])
+
+    def test_rejoining_only_to_hear_the_result(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        self.t.new_session()
+        log = FakeLog()
+        log.lines = self.rest[-2:]  # just the room's final result
+        self.feed(log)
+        self.assertEqual([(g["won"], g["reason"]) for g in self.games], [(True, "ResultReason_Concede")])
+        self.assertIsNone(self.t.live()["dropped"])
+
+    def test_next_match_starts_before_the_result_is_known(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        log = FakeLog()
+        log.ts = int(self.heard * 1000) + 60000
+        log.room("match-2", "Ladder", "Second")
+        log.connect(DECK)
+        log.state(game_info={"matchID": "match-2", "gameNumber": 1, "stage": "GameStage_Start"})
+        self.feed(log)
+        self.assertEqual([(g["match_id"], g["won"], g["reason"]) for g in self.games], [(MATCH, None, "Disconnected")])
+        live = self.t.live()
+        self.assertEqual((live["dropped"], live["game"]["match_id"]), (None, "match-2"))
+
+    def test_reconnecting_between_games(self):
+        self.first.lines += [l for l in self.rest if "MatchCompleted" not in l]
+        self.first.disconnect()
+        self.feed(self.first)
+        self.assertIsNotNone(self.t.live()["dropped"])
+        back = FakeLog()
+        back.gsid = 100
+        back.state(game_info={**INFO, "stage": "GameStage_GameOver"})  # game 1 again
+        self.feed(back)
+        self.assertIsNone(self.t.live()["dropped"])
+        self.assertEqual(len(self.games), 1)
+
+    def test_older_log_read_later_says_nothing(self):
+        # At start gnulligan reads the running session's archive before Player-prev.log.
+        self.feed(self.first)
+        self.t.new_session()
+        log = FakeLog()
+        log.active_matches(hour="1:00:00 AM")
+        log.courses("Ladder", "deck-1", "Green Stuff", CurrentWins=6, CurrentLosses=3)
+        self.feed(log)
+        self.assertEqual(self.games, [])
+
+    def test_disconnect_after_a_finished_match_is_normal(self):
+        log = game_log()
+        log.disconnect(old="MatchCompleted")
+        self.feed(log)
+        self.t.new_session()
+        self.assertIsNone(self.t.live()["dropped"])
+
+    def test_dropped_between_games(self):
+        self.first.lines += [l for l in self.rest if "MatchCompleted" not in l]
+        self.first.disconnect()
+        self.feed(self.first)
+        self.after(CurrentWins=6, CurrentLosses=3)
+        self.assertEqual([g["won"] for g in self.games], [True], "game 1 keeps its own result")
+        self.assertEqual(self.matches, {MATCH: False})
+
+
 class SavedDeckTest(unittest.TestCase):
     def test_deck_builder_save(self):
         request = {"Summary": {"DeckId": "deck-1", "Name": "Green Stuff",
