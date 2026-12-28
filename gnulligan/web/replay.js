@@ -94,7 +94,11 @@ async function loadFrames() {
 
 // The server says the current game's replay changed.
 async function replayGrew(now) {
-  if (!rp || !now) return;
+  if (!rp) return;
+  if (!now) {
+    if (!rp.live) return;
+    now = { match: rp.match, game: rp.game }; // over without us: get how it ended
+  }
   if (now.match !== rp.match) {
     // A new match started: go along if we were watching live.
     if (now.live && rp.follow) location.hash = replayHref({ match_id: now.match, game_number: now.game });

@@ -10,7 +10,9 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from gnulligan import cards, combos, ratings
-from gnulligan.server import App, Handler
+from gnulligan.server import PARSER_VERSION, App, Handler
+from tests.fakelog import FakeLog
+from tests.test_tracker import game_log
 
 KEY = ("Powered Cube", "Premier")
 
@@ -39,6 +41,30 @@ class RefreshTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 app.refresh_card_page(KEY)
         self.assertEqual([c[0] for c in fetch.call_args_list], [(KEY, "LATEST_EVENT"), (KEY, "LAST_WEEK")])
+
+
+class ArchiveTest(unittest.TestCase):
+    def test_lost_match_is_settled_by_a_log_of_a_later_run(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        first = game_log()
+        del first.lines[next(i for i, l in enumerate(first.lines) if "GameOver" in l) - 1:]
+        first.disconnect()
+        later = FakeLog()
+        later.active_matches()
+        later.courses("Ladder", "deck-1", "Green Stuff", CurrentLosses=1)
+        paths = [os.path.join(folder.name, name) for name in ("a.log", "b.log")]
+        for path, log in zip(paths, (first, later)):
+            with open(path, "w") as f:
+                f.write(log.text())
+        db = os.path.join(folder.name, "test.db")
+        for archives, results in ((paths[:1], []), (paths, [False]), (paths, [False])):
+            app = App("", db, None, None, archives=archives)
+            app._import_archives()
+            self.assertEqual([g["won"] for g in app.store.games()], results)
+            read = [app.store.get_meta("imported:%d:%s" % (PARSER_VERSION, p)) is not None for p in paths]
+            self.assertEqual(read, [bool(results)] * 2)
+            app.store.con.close()
 
 
 class LevelTest(unittest.TestCase):

@@ -198,8 +198,9 @@ class App:
     def _import_archives(self):
         """Read Arena's saved logs of past sessions, oldest first, skipping any
         already read at their current size. Games and picks are stored by id,
-        so reading a session twice changes nothing."""
-        done = 0
+        so reading a session twice changes nothing. A session that ends cut off from
+        a match is read again next time, until a later one tells how that ended."""
+        done, unsettled = 0, []
         for path in self.archives:
             key = "imported:%d:%s" % (PARSER_VERSION, path)
             size = os.path.getsize(path)
@@ -210,7 +211,12 @@ class App:
                     self._process(entry)
             with self.lock:
                 self.tracker.new_session()
-            self.store.set_meta(key, size)
+            unsettled.append((key, size))
+            dropped = self.tracker.dropped
+            if not dropped or dropped["state"] == "settled":
+                for read in unsettled:
+                    self.store.set_meta(*read)
+                unsettled = []
             done += 1
         if done:
             print("gnulligan: read %d saved session logs" % done, flush=True)

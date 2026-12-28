@@ -910,6 +910,7 @@ function connect() {
     deckEpoch++;
     if (state.view === "live") syncBuilds();
     else if (state.view !== "replay") render();
+    else if (!state.live?.game) replayGrew(null);
   });
   es.addEventListener("replay", (ev) => replayGrew(JSON.parse(ev.data)));
   es.onerror = () => {

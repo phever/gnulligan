@@ -338,6 +338,41 @@ class DroppedTest(unittest.TestCase):
         self.after(CurrentWins=6, CurrentLosses=3)
         self.assertEqual([(g["won"], g["turns"], g["end"]) for g in self.games], [(False, 3, self.heard)])
 
+    def test_rejoining_only_to_hear_the_result(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        self.t.new_session()
+        log = FakeLog()
+        log.lines = self.rest[-2:]  # just the room's final result
+        self.feed(log)
+        self.assertEqual([(g["won"], g["reason"]) for g in self.games], [(True, "ResultReason_Concede")])
+        self.assertIsNone(self.t.live()["dropped"])
+
+    def test_next_match_starts_before_the_result_is_known(self):
+        self.first.disconnect()
+        self.feed(self.first)
+        log = FakeLog()
+        log.ts = int(self.heard * 1000) + 60000
+        log.room("match-2", "Ladder", "Second")
+        log.connect(DECK)
+        log.state(game_info={"matchID": "match-2", "gameNumber": 1, "stage": "GameStage_Start"})
+        self.feed(log)
+        self.assertEqual([(g["match_id"], g["won"], g["reason"]) for g in self.games], [(MATCH, None, "Disconnected")])
+        live = self.t.live()
+        self.assertEqual((live["dropped"], live["game"]["match_id"]), (None, "match-2"))
+
+    def test_reconnecting_between_games(self):
+        self.first.lines += [l for l in self.rest if "MatchCompleted" not in l]
+        self.first.disconnect()
+        self.feed(self.first)
+        self.assertIsNotNone(self.t.live()["dropped"])
+        back = FakeLog()
+        back.gsid = 100
+        back.state(game_info={**INFO, "stage": "GameStage_GameOver"})  # game 1 again
+        self.feed(back)
+        self.assertIsNone(self.t.live()["dropped"])
+        self.assertEqual(len(self.games), 1)
+
     def test_older_log_read_later_says_nothing(self):
         # At start gnulligan reads the running session's archive before Player-prev.log.
         self.feed(self.first)

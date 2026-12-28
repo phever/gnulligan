@@ -529,8 +529,11 @@ class Tracker:
         if state == "MatchGameRoomStateType_MatchCompleted":
             final = info.get("finalMatchResult") or {}
             self.match["results"] = final.get("resultList") or []
-            if self.dropped and self.dropped["match"] is self.match:
-                self.dropped = None  # reconnected just to hear the result
+            if self.dropped and self.dropped["match"]["match_id"] == self.match["match_id"]:
+                # Reconnected just to hear the result, perhaps after a restart.
+                self.game = self.game or self.dropped["game"]
+                self.match["seat"] = self.match["seat"] or self.dropped["match"]["seat"]
+                self.dropped = None
             # A game we were in when the match ended without a game-over state
             # (e.g. the opponent left) still gets its result from the match.
             if self.game and not self.game.finished and self.game.started:
@@ -626,6 +629,9 @@ class Tracker:
         if game is None:
             return
         if self.dropped:  # back in it, or on to another match
+            if (self.dropped["match"]["match_id"] != game.match_id and self.dropped["state"] != "settled"
+                    and self.now > self.dropped["at"]):
+                self._settle()
             self.dropped = None
             self._changed()
         if game.seat is None and self.match is not None:
