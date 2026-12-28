@@ -78,6 +78,24 @@ class FindsTest(unittest.TestCase):
             card = {"name": name, "mana": mana, "mv": cards.mana_value(mana), "types": types, "colors": ""}
             self.assertEqual((cards.is_found(saga, card), cards.is_found(mage, card)), found, name)
 
+    def test_survival_wants_creatures_that_work_from_the_graveyard(self):
+        finds = cards.finds(["{oG}, Discard a creature card: Search your library for a creature card, reveal that card,"
+                             " put it into your hand, then shuffle."])
+        self.assertEqual(finds["label"], "creatures with graveyard effects")
+        for text, works in {
+            "Escape—{oGoGoUoU}, Exile five other cards from your graveyard.": True, "Eternalize {o2oGoG}": True,
+            "{o3oRoR}, Exile this card from your graveyard: Create two 1/1 red Elemental creature tokens.": True,
+            "Whenever you cast a spell, you may return CARDNAME from your graveyard to the battlefield.": True,
+            "As long as CARDNAME is in your graveyard and you control a Mountain, creatures you control have haste.": True,
+            "When you discard this card, you may put it onto the battlefield.": True,
+            "When CARDNAME enters, you may return target card from your graveyard to your hand.": False,
+            "CARDNAME's power is equal to the number of card types among cards in all graveyards.": False,
+            "{o1oB}, Discard this card: Target creature gets -2/-2 until end of turn.": False,
+            "When CARDNAME is put into a graveyard from anywhere, shuffle it into its owner's library.": False,
+        }.items():
+            card = {"mana": ["2"], "mv": 2, "types": ["Creature"], "colors": "", "graveyard": cards.in_graveyard([text])}
+            self.assertEqual(cards.is_found(finds, card), works, text)
+
     def test_every_word_of_a_kind_must_fit(self):
         card = lambda types, colors="", subtypes=(): {
             "mana": ["2"], "mv": 2, "types": types, "colors": colors, "subtypes": list(subtypes)}

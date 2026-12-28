@@ -71,7 +71,8 @@ def fetched(texts):
 def finds(texts):
     """What a card like Urza's Saga, Tinker or Stoneforge Mystic searches your library for, or None. "kinds": lists
     of words (types, subtypes, colors), a card must fit every word of one. "cost": only cards whose mana cost is
-    just that number, not {W}, {X} or none; "most" None: no limit. Lands don't count: every deck has some."""
+    just that number, not {W}, {X} or none; "most" None: no limit.
+    "graveyard": only cards that in_graveyard(). Lands don't count: every deck has some."""
     for text in texts:
         m = re.search(r"earch your library(?: and/or graveyard)? for (?:a basic \w+ card or )?(?:an?|any number of|up to \w+)"
                       r" ([A-Za-z]+(?:(?:,|,? or|,? and/or)? [A-Za-z]+)*?) cards?"
@@ -97,8 +98,18 @@ def finds(texts):
         plural = [" ".join(kind) + (" cards" if kind[-1][0].isupper() else "s") for kind in kinds]
         plural = [p.replace("sorcerys", "sorceries") for p in plural]
         named = " or ".join([", ".join(plural[:-1]), plural[-1]] if plural[:-1] else plural)
-        return {"kinds": kinds, "least": least, "most": most, "cost": m.group(2) == "cost", "label": span + named}
+        # Survival of the Fittest discards one creature to find the next: it is about those that work from there.
+        graveyard = bool(re.search(r"Discard a creature card: Search", text))
+        return {"kinds": kinds, "least": least, "most": most, "cost": m.group(2) == "cost", "graveyard": graveyard,
+                "label": span + named + (" with graveyard effects" if graveyard else "")}
     return None
+
+
+def in_graveyard(texts):
+    """Does a card with these abilities do something from the graveyard, or when discarded?"""
+    return any(re.match(r"(Escape|Embalm|Eternalize|Unearth|Encore|Scavenge|Disturb|Dredge|Madness|Mayhem|Flashback|Harmonize)\b", text)
+               or re.search(r"(this card|CARDNAME) (from|is in) your graveyard|you discard (this card|CARDNAME)", text)
+               for text in texts)
 
 
 def is_found(finds, card):
@@ -106,7 +117,8 @@ def is_found(finds, card):
     words = {*(t.lower() for t in card["types"]), *card.get("subtypes", ()), *(COLOR_NAMES[c] for c in card["colors"])}
     return (any(words.issuperset(kind) for kind in finds["kinds"]) and finds["least"] <= card["mv"]
             and (finds["most"] is None or card["mv"] <= finds["most"])
-            and (not finds["cost"] or card["mana"] == [str(card["mv"])]))
+            and (not finds["cost"] or card["mana"] == [str(card["mv"])])
+            and (not finds.get("graveyard") or card.get("graveyard", False)))
 
 
 class CardDB:
@@ -164,6 +176,7 @@ class CardDB:
                     "land_types": "".join(LAND_SUBTYPES.get(t, "") for t in _ints(subs or "")),
                     "fetches": fetched(said) if 5 in type_ids else None,
                     "finds": finds(said),
+                    "graveyard": in_graveyard(said),
                 }
             for grp, halves in split.items():
                 self.cards[grp]["halves"] = [self.cards[h]["mana"] for h in halves if h in self.cards]
