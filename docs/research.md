@@ -190,4 +190,6 @@ a constructed deck tracker was found.
 - Will 17Lands allow a client that fetches card and color ratings, and under what limits?
 - Language and toolkit (Rust + GTK4/layer-shell, Python + GTK4, …), not decided.
 - Overlay approach on compositors without layer-shell (GNOME).
-- Where constructed meta data could come from legally, if wanted beyond personal stats.
+- Where constructed meta data could come from legally, if wanted beyond personal stats. For Standard
+  archetypes (2026-12-26): MTGOFormatData's rules (MIT) and the Magic Online event decklists in
+  MTGODecklistCache, which states no license; gnulligan only keeps the number of decks per archetype.
