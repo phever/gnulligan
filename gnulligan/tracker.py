@@ -231,7 +231,8 @@ class Tracker:
         self.suspended = None  # a game cut off by Arena closing, in case it reconnects
         self.last_game = None
         self.draft = None
-        self.draft_event = None
+        self.draft_event = None  # of the last draft joined
+        self.draft_events = {}  # draft id -> event, for drafts known from before
         self.rank = None
         self.detailed_logs = None
         self.now = None
@@ -372,7 +373,7 @@ class Tracker:
 
     def _ensure_draft(self, draft_id, event):
         if self.draft is None or self.draft["draft_id"] != draft_id:
-            self.draft = {"draft_id": draft_id, "event": event, "pack": None,
+            self.draft = {"draft_id": draft_id, "event": self.draft_events.get(draft_id) or event, "pack": None,
                           "pack_number": None, "pick_number": None, "picks": []}
         return self.draft
 

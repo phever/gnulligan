@@ -399,7 +399,14 @@ const DRAFT_COLUMNS = [
   ["wheel", "Wheels", "Chance the card comes back to you 8 picks later if you pass it, and how often it was passed at this pick", (r) => r.wheel.p, (r) => (r.wheel.p == null ? `<span class="faint">—</span>` : `${pct(r.wheel.p, 0)} <span class="n">${r.wheel.passed.toLocaleString()}</span>`)],
 ];
 
-function packTable(pack, ratings) {
+// Cards missing from a pack that came back, greyed out below what is left of it.
+function goneRows(gone, columns) {
+  if (!gone.length) return "";
+  return `<tr><td colspan="${columns}" class="fate">Taken since you last saw this pack · ${gone.length}</td></tr>${gone.map((c) => `<tr class="dim"><td>${mana(c.mana)}</td>
+    <td colspan="${columns - 1}">${cardName(c)}${c.mine ? ` <span class="tag">you took it</span>` : ""}</td></tr>`).join("")}`;
+}
+
+function packTable(pack, ratings, gone) {
   const cols = DRAFT_COLUMNS.filter(([key]) => key !== "colors" || ratings.main);
   const value = (cols.find(([key]) => key === state.draftSort) || cols[0])[3];
   const at = (c) => (ratings.cards[c.id] ? value(ratings.cards[c.id]) ?? -98 : -99);
@@ -409,7 +416,7 @@ function packTable(pack, ratings) {
     <tbody>${rows.map((c) => {
       const r = ratings.cards[c.id];
       return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
-    }).join("")}</tbody></table></div>`;
+    }).join("")}${goneRows(gone, cols.length + 2)}</tbody></table></div>`;
 }
 
 function openColors(open) {
@@ -436,7 +443,7 @@ function renderDraft(d) {
   ${r?.bots ? `<div class="notice" style="margin-bottom:16px">These numbers come from drafts between people. Bots pick differently, so wheel chances are left out and pick timing is only a rough guide.</div>` : ""}
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
     <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info) : ""}<div class="panel"><h2>Current pack · ${pack.length} cards</h2>
-      ${r ? packTable(pack, r) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}</tbody></table>`}
+      ${r ? packTable(pack, r, d.gone) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}${goneRows(d.gone, 4)}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>

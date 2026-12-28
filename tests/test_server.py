@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -174,6 +176,35 @@ class BuildTest(unittest.TestCase):
         draft["picks"], draft["pack"] = self.app.store.picks(), None
         self.assertTrue(self.app.build("a")["complete"])
         self.assertEqual(self.app.live()["building"], "a")
+
+    def test_live_pack_lists_what_was_taken_since_we_saw_it(self):
+        def at(pack_number, pick, pack, event="CubeDraft_X_20260101"):
+            draft = self.app.tracker._ensure_draft("a", event)
+            draft.update(event=event, pack=pack, pack_number=pack_number, pick_number=pick)
+            return [(c["id"], c["mine"]) for c in self.app.live()["draft"]["gone"]]
+
+        # Two copies of 1: we took one, the other wheels. The tracker has no picks, as after a restart.
+        self.app.store.add_pick({"draft_id": "a", "event": "CubeDraft_X_20260101", "pack_number": 1, "pick_number": 1,
+                                 "picked": [1], "pack": [1, 1, 2, 3], "time": 1000})
+        self.assertEqual(at(1, 9, [1, 3]), [(1, True), (2, False)])
+        self.assertEqual(at(1, 8, [1, 3]), [])  # another pack
+        self.assertEqual(at(2, 9, [1, 3]), [])
+        self.assertEqual(at(1, 5, [1, 3], "PickTwoDraft_X"), [(1, True), (2, False)])
+
+    def test_restart_keeps_the_event_of_a_draft_joined_in_an_older_log(self):
+        draft_picks(self.app, "a", 100, 1)
+        with tempfile.TemporaryDirectory() as self.app.log_dir:
+            path = os.path.join(self.app.log_dir, "Player.log")
+            self.app.archives = [path]  # Arena's saved copy of the session is read too, and first
+            with open(path, "w") as f:
+                f.write('[UnityCrossThreadLogger]Draft.Notify {"draftId":"a","SelfPick":1,"SelfPack":1,"PackCards":"100,101"}\n'
+                        '[UnityCrossThreadLogger]==> EventPlayerDraftMakePick {"id":"1","request":'
+                        '"{\\"DraftId\\":\\"a\\",\\"GrpIds\\":[100],\\"Pack\\":1,\\"Pick\\":1}"}\n'
+                        "[UnityCrossThreadLogger]end\n")
+            with mock.patch("gnulligan.server.time.sleep", side_effect=SystemExit), self.assertRaises(SystemExit):
+                self.app.run()
+        self.assertEqual(self.app.tracker.draft["event"], "CubeDraft_X_20260101")
+        self.assertEqual([p["event"] for p in self.app.store.picks()], ["CubeDraft_X_20260101"])
 
     def test_malformed_requests(self):
         draft_picks(self.app, "a", 100, 20)
