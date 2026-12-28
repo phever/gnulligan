@@ -218,6 +218,8 @@ class App:
     def run(self, poll=0.25):
         current = os.path.join(self.log_dir, "Player.log")
         prev = os.path.join(self.log_dir, "Player-prev.log")
+        # A draft may have been joined in a log we read in an earlier run.
+        self.tracker.draft_events = {p["draft_id"]: p.get("event") for p in self.store.picks()}
         self._import_archives()
         if os.path.exists(prev):
             for entry in logfile.read_entries(prev):

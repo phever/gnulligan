@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -174,6 +176,21 @@ class BuildTest(unittest.TestCase):
         draft["picks"], draft["pack"] = self.app.store.picks(), None
         self.assertTrue(self.app.build("a")["complete"])
         self.assertEqual(self.app.live()["building"], "a")
+
+    def test_restart_keeps_the_event_of_a_draft_joined_in_an_older_log(self):
+        draft_picks(self.app, "a", 100, 1)
+        with tempfile.TemporaryDirectory() as self.app.log_dir:
+            path = os.path.join(self.app.log_dir, "Player.log")
+            self.app.archives = [path]  # Arena's saved copy of the session is read too, and first
+            with open(path, "w") as f:
+                f.write('[UnityCrossThreadLogger]Draft.Notify {"draftId":"a","SelfPick":1,"SelfPack":1,"PackCards":"100,101"}\n'
+                        '[UnityCrossThreadLogger]==> EventPlayerDraftMakePick {"id":"1","request":'
+                        '"{\\"DraftId\\":\\"a\\",\\"GrpIds\\":[100],\\"Pack\\":1,\\"Pick\\":1}"}\n'
+                        "[UnityCrossThreadLogger]end\n")
+            with mock.patch("gnulligan.server.time.sleep", side_effect=SystemExit), self.assertRaises(SystemExit):
+                self.app.run()
+        self.assertEqual(self.app.tracker.draft["event"], "CubeDraft_X_20260101")
+        self.assertEqual([p["event"] for p in self.app.store.picks()], ["CubeDraft_X_20260101"])
 
     def test_malformed_requests(self):
         draft_picks(self.app, "a", 100, 20)
