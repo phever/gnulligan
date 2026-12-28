@@ -417,7 +417,7 @@ class App:
             draft["ratings"] = rated.draft(draft) if rated else None
             draft["gone"] = stats.taken_since(picks, draft, self.db)
             draft["event"] = self.text.event_name(draft["event"])
-            draft["pack"] = [self.card(g) for g in draft["pack"]]
+            draft["pack"] = stats.with_affinity(draft["pack"], [g for p in draft["picks"] for g in p["picked"]], self.db)
             draft["picks"] = [{**p, "picked": [self.card(g) for g in p["picked"]], "pack": None}
                               for p in draft["picks"]]
         state["current_draft"] = None

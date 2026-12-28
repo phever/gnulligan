@@ -257,6 +257,19 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(at(2, 9, [1, 3]), [])
         self.assertEqual(at(1, 5, [1, 3], "PickTwoDraft_X"), [(1, True), (2, False)])
 
+    def test_live_pack_shows_affinity_without_ratings(self):
+        finds = {"kinds": [["creature"]], "least": 0, "most": 1, "cost": False, "label": "0–1 cost creatures"}
+        plain = self.app.db.get
+        self.app.db.get = lambda grp: {**plain(grp), **({"finds": finds} if grp == 7 else {})}
+        draft = self.app.tracker._ensure_draft("a", "CubeDraft_X_20260101")
+        draft.update(pack=[2, 7], pack_number=1, pick_number=3,
+                     picks=[{"pack_number": 1, "pick_number": n, "picked": [g], "pack": []} for n, g in ((1, 7), (2, 3))])
+        live = self.app.live()["draft"]
+        self.assertIsNone(live["ratings"])
+        self.assertEqual([c["affinity"] for c in live["pack"]], [
+            {"finds": None, "have": [], "by": ["Card 7"]},
+            {"finds": "0–1 cost creatures", "have": ["Card 7", "Card 3"], "by": ["Card 7"]}])
+
     def test_restart_keeps_the_event_of_a_draft_joined_in_an_older_log(self):
         draft_picks(self.app, "a", 100, 1)
         with tempfile.TemporaryDirectory() as self.app.log_dir:

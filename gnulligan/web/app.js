@@ -374,6 +374,20 @@ function noRatings(fetching) {
   return why && `<div class="notice" style="margin-bottom:16px">${why}</div>`;
 }
 
+// What cards like Urza's Saga find among your picks, and which of your picks find this card, from their text.
+const affinityNames = (names) => [...new Set(names)].map((name) => {
+  const n = names.filter((x) => x === name).length;
+  return cardName({ name }) + (n > 1 ? ` ×${n}` : "");
+}); // joined by dots: names have commas
+const affinityAll = (names) => affinityNames(names).join(" · ");
+// Tinker finds every artifact, so the pack list names only a few.
+const affinityFew = (names) => {
+  const all = affinityNames(names);
+  return all.slice(0, 4).join(" · ") + (all.length > 4 ? ` and ${all.length - 4} more` : "");
+};
+const affinityTags = ({ affinity: a }) => (!a ? "" : `${a.finds ? ` <span class="tag">finds ${esc(a.finds)}: ${a.have.length ? affinityFew(a.have) : "none picked yet"}</span>` : ""}${a.by.length ? ` <span class="tag">found by your ${affinityFew(a.by)}</span>` : ""}`);
+const affinityLines = ({ affinity: a }) => (!a ? "" : `${a.finds ? `<div class="tp-mates"><span class="muted">Finds ${esc(a.finds)}:</span> ${a.have.length ? affinityAll(a.have) : `<span class="faint">none picked yet</span>`}</div>` : ""}${a.by.length ? `<div class="tp-mates"><span class="muted">Found by your</span> ${affinityAll(a.by)}</div>` : ""}`);
+
 const rateCell = (t) => (!t ? `<span class="faint">—</span>` : t.wr == null ? `<span class="faint" title="Too few games">— <span class="n">${t.games}</span></span>` : `${pct(t.wr)} <span class="n">${t.games.toLocaleString()}</span>`);
 const pickNo = (x) => (x == null ? "—" : x.toFixed(1));
 
@@ -403,6 +417,7 @@ function topPicks(top, pack, rated, info, took = [], title = "Top picks") {
         ${line("Makes the deck", pct(r.played, 0))}
       </div>
       ${r.mates.length ? `<div class="tp-mates"><span class="muted">Does better with your</span> ${r.mates.map(([name, gain]) => `${cardName({ name })} <span class="n">${signedPct(gain)}</span>`).join(", ")}</div>` : ""}
+      ${affinityLines(c)}
     </div>`;
   };
   return `<div class="panel"><h2>${title}</h2>
@@ -442,7 +457,7 @@ function packTable(pack, ratings, gone) {
   return `<div class="scroll"><table><thead><tr><th></th><th>Card</th>${cols.map(([key, label, about]) => `<th class="r sortable${key === (state.draftSort || "strong") ? " sorted" : ""}" data-dsort="${key}" title="${esc(about)}">${label}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((c) => {
       const r = ratings.cards[c.id];
-      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
+      return `<tr${r ? ` title="${esc(detail(r))}"` : ""}><td style="width:84px">${mana(c.mana)}</td><td>${cardName(c)}${r?.imported ? ` <span class="tag">card page</span>` : ""}${affinityTags(c)}</td>${r ? cols.map((col) => `<td class="r num">${col[4](r)}</td>`).join("") : `<td class="r faint" colspan="${cols.length}">no data</td>`}</tr>`;
     }).join("")}${goneRows(gone, cols.length + 2)}</tbody></table></div>`;
 }
 
@@ -517,7 +532,7 @@ function renderDraft(d) {
   <div class="grid ${r ? "cols-draft" : "cols-2"}">
     <section class="stack">${r ? topPicks(liveTop(r), d.pack, new Set(Object.keys(r.cards).map(Number)), r.info, [], old ? "Top picks · current pack" : "Top picks") : ""}<div class="panel">
       <div class="deck-head"><h2>${old ? `Pack ${old.pack} Pick ${old.pick} · ${old.cards.length}` : `Current pack · ${pack.length}`} cards</h2>${packButtons(d, packs, at)}</div>
-      ${old ? draftPack(old, old.pack === d.pack_number) : r ? packTable(pack, r, d.gone) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}${goneRows(d.gone, 4)}</tbody></table>`}
+      ${old ? draftPack(old, old.pack === d.pack_number) : r ? packTable(pack, r, d.gone) : `<table><tbody>${pack.map((c) => `<tr><td style="width:90px">${mana(c.mana)}</td><td>${cardName(c)}${affinityTags(c)}</td><td class="muted">${esc(c.types.join(" "))}</td><td class="muted">${esc(c.rarity)}</td></tr>`).join("")}${goneRows(d.gone, 4)}</tbody></table>`}
     </div>
     ${r ? `<div class="grid cols-2"><div class="panel"><h2>Open colors</h2>${openColors(r.open)}</div>
       <div class="panel"><h2>Color pairs</h2><table><tbody>${r.decks.map((x) => `<tr><td>${colorPips(x.colors)}</td><td class="r num">${rateCell(x)}</td></tr>`).join("")}</tbody></table></div></div>

@@ -17,6 +17,8 @@ BACK_FACES = (1, 9)  # LinkedFaceType of a transforming and a modal card's back
 SPLIT = 6  # LinkedFaceType of a card that is cast as either of its halves
 LAND_TYPES = {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "Forest": "G"}
 LAND_SUBTYPES = {54: "W", 43: "U", 69: "B", 49: "R", 29: "G"}
+LAND_KINDS = {*LAND_TYPES, "Gate", "Desert", "Town", "Cave", "Planet", "Sphere"}
+COLOR_NAMES = {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green"}
 SCRYFALL = "https://api.scryfall.com/cards/"
 
 
@@ -66,6 +68,59 @@ def fetched(texts):
     return None
 
 
+def finds(texts):
+    """What a card like Urza's Saga, Tinker or Stoneforge Mystic searches your library for, or None. "kinds": lists
+    of words (types, subtypes, colors), a card must fit every word of one. "cost": only cards whose mana cost is
+    just that number, not {W}, {X} or none; "most" None: no limit.
+    "graveyard": only cards that in_graveyard(). Lands don't count: every deck has some."""
+    for text in texts:
+        m = re.search(r"earch your library(?: and/or graveyard)? for (?:a basic \w+ card or )?(?:an?|any number of|up to \w+)"
+                      r" ([A-Za-z]+(?:(?:,|,? or|,? and/or)? [A-Za-z]+)*?) cards?"
+                      r"(?: with mana (value|cost) ((?:[^,.]|, (?=\d|or ))+))?(?=[,.]| and put| and reveal| then|$)", text)
+        if not m:
+            continue
+        kinds = [kind.split() for kind in re.split(r",? and/or |,? or |, ", m.group(1))]
+        if not all(w.capitalize() in {*TYPE_NAMES.values()} - {"Land"} or w in COLOR_NAMES.values()
+                   or w[0].isupper() and w not in LAND_KINDS for kind in kinds for w in kind) or any(
+                       {*COLOR_NAMES.values()} >= {*kind} for kind in kinds):
+            continue
+        least, most, span = 0, None, ""
+        if m.group(3) and m.group(3) != "X or less":
+            limit = re.fullmatch(r"(\d+)(?: or (less|greater|\d+))?", re.sub(r"\{o(\d+)\}", r"\1", m.group(3)))
+            if not limit:
+                continue
+            first, other = limit.groups()
+            if other and other.isdigit() and int(other) != int(first) + 1:
+                continue  # not a range
+            least = 0 if other == "less" else int(first)
+            most = None if other == "greater" else int(other if other and other.isdigit() else first)
+            span = ("%d+" % least if most is None else "%d" % most if least == most else "%d–%d" % (least, most)) + " cost "
+        plural = [" ".join(kind) + (" cards" if kind[-1][0].isupper() else "s") for kind in kinds]
+        plural = [p.replace("sorcerys", "sorceries") for p in plural]
+        named = " or ".join([", ".join(plural[:-1]), plural[-1]] if plural[:-1] else plural)
+        # Survival of the Fittest discards one creature to find the next: it is about those that work from there.
+        graveyard = bool(re.search(r"Discard a creature card: Search", text))
+        return {"kinds": kinds, "least": least, "most": most, "cost": m.group(2) == "cost", "graveyard": graveyard,
+                "label": span + named + (" with graveyard effects" if graveyard else "")}
+    return None
+
+
+def in_graveyard(texts):
+    """Does a card with these abilities do something from the graveyard, or when discarded?"""
+    return any(re.match(r"(Escape|Embalm|Eternalize|Unearth|Encore|Scavenge|Disturb|Dredge|Madness|Mayhem|Flashback|Harmonize)\b", text)
+               or re.search(r"(this card|CARDNAME) (from|is in) your graveyard|you discard (this card|CARDNAME)", text)
+               for text in texts)
+
+
+def is_found(finds, card):
+    """Is `card` one that finds() describes?"""
+    words = {*(t.lower() for t in card["types"]), *card.get("subtypes", ()), *(COLOR_NAMES[c] for c in card["colors"])}
+    return (any(words.issuperset(kind) for kind in finds["kinds"]) and finds["least"] <= card["mv"]
+            and (finds["most"] is None or card["mv"] <= finds["most"])
+            and (not finds["cost"] or card["mana"] == [str(card["mv"])])
+            and (not finds.get("graveyard") or card.get("graveyard", False)))
+
+
 class CardDB:
     def __init__(self, path=None):
         self.cards = {}
@@ -84,6 +139,8 @@ class CardDB:
                 names[loc_id] = text
             texts = {str(ability): names.get(text) or "" for ability, text in
                      con.execute("SELECT Id, TextId FROM Abilities")}
+            subtypes = dict(con.execute("SELECT e.Value, l.Loc FROM Enums e JOIN Localizations_enUS l ON l.LocId = e.LocId"
+                                        " WHERE e.Type = 'SubType' ORDER BY l.Formatted"))
             adds_mana = {ability for ability, text in texts.items() if ": Add " in text}
             rows = con.execute(
                 "SELECT GrpId, TitleId, ExpansionCode, Rarity, Colors, OldSchoolManaText,"
@@ -110,6 +167,7 @@ class CardDB:
                     "mana": symbols,
                     "mv": mana_value(symbols),
                     "types": [TYPE_NAMES.get(t, str(t)) for t in type_ids],
+                    "subtypes": [subtypes[t] for t in _ints(subs or "") if t in subtypes],
                     "land": 5 in type_ids,
                     "token": bool(token),
                     # Mana rocks: artifacts, not creatures or lands, that tap for mana.
@@ -117,6 +175,8 @@ class CardDB:
                     "produces": made_mana(said, 5 in type_ids, _ints(subs or "")),
                     "land_types": "".join(LAND_SUBTYPES.get(t, "") for t in _ints(subs or "")),
                     "fetches": fetched(said) if 5 in type_ids else None,
+                    "finds": finds(said),
+                    "graveyard": in_graveyard(said),
                 }
             for grp, halves in split.items():
                 self.cards[grp]["halves"] = [self.cards[h]["mana"] for h in halves if h in self.cards]

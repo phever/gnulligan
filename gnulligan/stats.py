@@ -26,6 +26,8 @@ import json
 import time
 from collections import Counter, defaultdict
 
+from .cards import is_found
+
 WUBRG = "WUBRG"
 BASICS = {"Plains", "Island", "Swamp", "Mountain", "Forest"}
 
@@ -523,6 +525,20 @@ def taken_since(picks, draft, db):
     return [{**db.get(g), "mine": part is mine} for part in (mine, others) for g in part.elements()]
 
 
+def with_affinity(pack, mine, db):
+    """The pack's cards, each with its "affinity" to the picks in `mine`: what a card like Urza's Saga "finds" and
+    the picks that are such cards ("have"), and the picks that find this card ("by"). None if there is none."""
+    mine = [db.get(g) for g in mine]
+    out = []
+    for card in map(db.get, pack):
+        finds = card.get("finds")
+        have = [c["name"] for c in mine if finds and is_found(finds, c)]
+        by = list(dict.fromkeys(c["name"] for c in mine if c.get("finds") and is_found(c["finds"], card)))
+        out.append({**card, "affinity": {"finds": finds and finds["label"], "have": have, "by": by}
+                    if finds or by else None})
+    return out
+
+
 def draft_replay(picks, db, text, ratings=None):
     """One draft pick by pick: each pack we saw and what became of its cards. A pack comes back
     one round of the table later, so what is still in it then wheeled and the rest was taken by the others.
@@ -541,7 +557,7 @@ def draft_replay(picks, db, text, ratings=None):
         taken, back = Counter(p["picked"]), Counter(later["pack"] if later else ())
         took_later = set(later["picked"]) if later else set()
         rows = []
-        for grp in p["pack"]:
+        for grp, card in zip(p["pack"], with_affinity(p["pack"], mine, db)):
             if taken[grp]:
                 taken[grp] -= 1
                 fate = "taken"
@@ -552,7 +568,7 @@ def draft_replay(picks, db, text, ratings=None):
                 fate = "wheeled"
             else:
                 fate = "gone"
-            rows.append({"card": db.get(grp), "fate": fate,
+            rows.append({"card": card, "fate": fate,
                          "took_later": fate == "wheeled" and grp in took_later,
                          "rated": rated and ratings.find(grp) is not None,
                          "chance": ratings.wheel_chance(grp, pick_number) if rated and not bots else None})

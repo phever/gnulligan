@@ -58,6 +58,10 @@ What it keeps, all without any setup:
 - **Earlier packs.** While drafting, the arrows beside the current pack step back through the packs
   you passed: what you took, what wheeled and what the others took. The button next to them
   returns to the current pack, and lights up when a new one arrives.
+- **What finds what.** Cards that search your library for a kind of card, such as Urza's Saga, Tinker or Stoneforge
+  Mystic, say so in a draft's packs and name your picks they find: for the Saga, artifacts that cost 0 or 1.
+  For Survival of the Fittest and Fauna Shaman, which discard a creature, only creatures that work from the graveyard count.
+  A card in the pack says which of your picks find it. This comes from the cards' text and doesn't change the ratings.
 - **The current draft.** Between games of a draft, the Live page shows your whole deck and
   sideboard by card type and mana value, with 17Lands' numbers and your own record for each
   card, the mana curve and every game played with the deck.
