@@ -39,7 +39,8 @@ function wrCell(t, { n = true } = {}) {
     `<span class="num">${pct(w)}</span>${n ? `<span class="n">${t.games}</span>` : ""}</span>`;
 }
 
-function result(won) {
+function result(won, reason) {
+  if (won == null && reason === "Disconnected") return `<span class="res D" title="Arena's log doesn't say how this match counted">?</span>`;
   if (won === true) return `<span class="res W">W</span>`;
   if (won === false) return `<span class="res L">L</span>`;
   return `<span class="res D">D</span>`;
@@ -158,6 +159,7 @@ function renderHeader() {
     const label = conn.querySelector("span");
     if (live.detailed_logs === false) { dot.className = "dot warn"; label.textContent = "Detailed logs off"; }
     else if (!live.ready) { dot.className = "dot warn"; label.textContent = "Reading log…"; }
+    else if (live.dropped && !live.dropped.settled) { dot.className = "dot bad"; label.textContent = "Connection lost"; }
     else if (live.game) { dot.className = "dot ok"; label.textContent = "In game"; }
     else { dot.className = "dot ok"; label.textContent = "Watching"; }
     $("#today").innerHTML = live.today && live.today.games ? `Today <b class="num">${tally(live.today)}</b>` : "";
@@ -552,6 +554,18 @@ function draftPanels(d) {
   </div>`;
 }
 
+// A match Arena lost its connection to: cut off just now, or over without us.
+function droppedNotice(live) {
+  const d = live.dropped;
+  if (!d) return "";
+  const last = `Arena last heard from your match vs ${esc(d.opponent || "your opponent")} at <b>${when(d.at)}</b>${d.turn ? `, on turn ${d.turn}` : ""}`;
+  const [title, text] = !d.settled
+    ? ["Connection lost.", `${last}. ${live.game ? "This is the table as it was then; it carries on here if Arena reconnects." : "If the match is still going, Arena rejoins it once you are logged in."}`]
+    : [d.won === false ? "Match lost to a dropped connection." : "A match ended while you were disconnected.",
+      `${last}. ${d.won == null ? "Its log doesn't say how the match counted." : `The match ended without you and counted as a <b>${d.won ? "win" : "loss"}</b>.`}`];
+  return `<div class="notice bad" style="margin-bottom:16px"><b>${title}</b> ${text}</div>`;
+}
+
 function renderIdle(live) {
   const last = live.last_game, draft = live.current_draft;
   const logsOff = live.detailed_logs === false ? `<div class="notice">Arena's Detailed Logs are off. Turn on Options → Account → Detailed Logs (Plugin Support), then restart Arena.</div>` : "";
@@ -572,7 +586,7 @@ function renderIdle(live) {
   <div class="grid cols-2" style="max-width:1100px;margin:0 auto">
     <section class="tile"><div class="label">Today</div><div class="value num">${tally(live.today)}</div><div class="sub">${live.today && live.today.wr != null ? pct(live.today.wr) + " win rate" : "no games yet"}</div></section>
     <section class="tile"><div class="label">Last game</div>${last ? `
-      <div class="value" style="font-size:20px;margin-top:6px">${result(last.won)} vs ${esc(last.opponent || "?")} ${colorPips(last.opp_colors)}</div>
+      <div class="value" style="font-size:20px;margin-top:6px">${result(last.won, last.reason)} vs ${esc(last.opponent || "?")} ${colorPips(last.opp_colors)}</div>
       <div class="sub">${esc(last.deck)} · ${esc(last.event || "")} · ${last.on_play ? "play" : "draw"} · ${last.turns} turns · ${esc(last.reason)} · ${when(last.end)}${last.replay ? ` · <a href="${replayHref(last)}">▶ Replay</a>` : ""}</div>` : `<div class="sub">none yet</div>`}
     </section>
   </div>`;
@@ -581,11 +595,11 @@ function renderIdle(live) {
 function renderLive() {
   const live = state.live;
   if (!live) return `<div class="big-empty"><div class="title">Connecting…</div></div>`;
-  if (live.game) return renderLiveGame(live.game);
-  if (live.between) return renderBetween(live.between) + (live.current_draft ? `<div style="margin-top:16px">${draftPanels(live.current_draft)}</div>` : "");
+  if (live.game) return droppedNotice(live) + renderLiveGame(live.game);
+  if (live.between) return droppedNotice(live) + renderBetween(live.between) + (live.current_draft ? `<div style="margin-top:16px">${draftPanels(live.current_draft)}</div>` : "");
   if (live.draft) return renderDraft(live.draft);
   if (live.building) return deckPage(live.building); // picked, not yet submitted
-  return renderIdle(live);
+  return droppedNotice(live) + renderIdle(live);
 }
 
 // ---------- stats views ----------
@@ -671,7 +685,7 @@ function dailyChart(days) {
 function gamesTable(games, { deck = true } = {}) {
   return `<table><thead><tr><th></th><th>When</th>${deck ? "<th>Deck</th>" : ""}<th>Event</th><th>Opponent</th><th></th><th>Game</th><th>Play</th><th class="r">Mull</th><th class="r">Turns</th><th>End</th><th></th></tr></thead>
   <tbody>${games.map((g) => `<tr${deck ? ` class="click" data-deck="${esc(g.deck_key)}"` : ""}>
-    <td>${result(g.won)}</td><td class="muted num">${when(g.start)}</td>
+    <td>${result(g.won, g.reason)}</td><td class="muted num">${when(g.start)}</td>
     ${deck ? `<td>${colorPips(g.colors)} ${esc(g.deck)}</td>` : ""}
     <td class="muted">${esc(g.event || "")}</td><td>${esc(g.opponent || "")}${g.opponent_bot ? ` <span class="tag">bot</span>` : ""}</td><td>${colorPips(g.opp_colors)}</td>
     <td class="muted">${g.best_of > 1 ? `G${g.game_number} ${g.game_number > 1 ? "post" : "pre"}` : ""}</td>

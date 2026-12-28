@@ -157,6 +157,7 @@ td.fate { color: var(--text-2); font-weight: 600; padding-top: 12px; }
 .big-empty { text-align: center; padding: 70px 20px 40px; }
 .big-empty .title { font-size: 28px; font-weight: 650; }
 .notice { padding: 10px 14px; border-radius: 8px; background: rgba(251, 179, 21, 0.1); border: 1px solid rgba(251, 179, 21, 0.35); color: #f6d48a; }
+.notice.bad { background: rgba(220, 60, 61, 0.12); border-color: rgba(220, 60, 61, 0.45); color: #f3b3b3; }
 
 /* ---- chart ---- */
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
