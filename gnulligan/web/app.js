@@ -166,7 +166,7 @@ function renderHeader() {
     const r = live.rank;
     $("#rank").innerHTML = r ? `Constructed <b>${esc(r.constructedClass || "—")} ${esc(r.constructedLevel ?? "")}</b> · Limited <b>${esc(r.limitedClass || "—")} ${esc(r.limitedLevel ?? "")}</b>` : "";
   }
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === state.view));
+  document.querySelectorAll("nav a, .cog").forEach((a) => a.classList.toggle("active", a.dataset.view === state.view));
 }
 
 // ---------- live view ----------
@@ -946,6 +946,7 @@ async function render() {
     else if (state.view === "drafts") await renderDrafts(root);
     else if (state.view === "games") await renderGames(root);
     else if (state.view === "replay") await renderReplay(root, state.param, state.param2);
+    else if (state.view === "settings") await renderSettings(root);
   } catch (err) {
     root.innerHTML = `<div class="notice">Couldn't load this view: ${esc(err.message)}</div>`;
   }

@@ -12,6 +12,8 @@ Endpoints (all JSON unless noted):
   /api/build?id=    decks to build from a draft's picks so far; &colors=UB picks the main colors,
                     &in= and &out= (grpIds, repeated per copy) lock cards in or out
   /api/images?card= where Scryfall has a card's picture (GrpId or name), best address first
+  /api/settings     the Arena installs found and which one is used
+  POST /api/install?path= use one install (a Steam library), or without a path the one found; restarts gnulligan
   POST /api/period?name= show 17Lands' card data for a time period; without a name, the public data
   POST /api/refresh?set= get a set's current card data from 17Lands (one request) and add it
   POST /api/import?set= add a card data CSV exported from 17Lands' site to a set's ratings
@@ -31,7 +33,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import archetypes, cards, combos, deckbuild, logfile, ratings, stats, store, tracker
+from . import archetypes, cards, combos, deckbuild, logfile, paths, ratings, stats, store, tracker
 
 # Raise when the tracker learns to extract more or fixes a mistake, so that saved
 # session logs are read again.
@@ -53,8 +55,10 @@ REFRESH_EVERY = 600  # seconds between requests to 17Lands for the same set's ca
 
 
 class App:
-    def __init__(self, log_dir, db_path, card_db_path, client_text_path, archives=()):
+    def __init__(self, log_dir, db_path, card_db_path, client_text_path, archives=(), install=None):
         self.log_dir = log_dir
+        self.install = install  # the Steam library chosen in the settings, or None: automatic
+        self.started = time.time()
         self.archives = archives
         self.store = store.Store(db_path)
         self.db = cards.CardDB(card_db_path)
@@ -199,6 +203,23 @@ class App:
         for key in [k for k, r in list(self.ratings.items()) if r]:
             self._load_ratings(key)
         self.stats_version += 1
+
+    # ---- settings --------------------------------------------------------
+
+    def settings(self):
+        return {"installs": paths.installs(), "install": self.install, "saved": self.store.get_meta("install"),
+                "log_dir": self.log_dir, "started": self.started}
+
+    def set_install(self, path):
+        if path and not any(i["path"] == path and i["usable"] for i in paths.installs()):
+            raise ValueError("Arena can't be used from that folder.")
+        self.store.set_meta("install", path)
+
+    def restart(self):
+        """Start over as the same process: the log, card data and ratings all follow the install."""
+        with self.lock, self.store.lock:  # not in the middle of saving something
+            sys.stdout.flush()
+            os.execv(sys.executable, [a for a in sys.orig_argv if a != "--open"])
 
     def _on_pick(self, pick):
         self.store.add_pick(pick)
@@ -539,6 +560,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(built, 200 if built else 404)
         if url.path == "/api/drafts":
             return self._json(app.drafts())
+        if url.path == "/api/settings":
+            return self._json(app.settings())
         if url.path == "/api/images":
             return self._json(app.db.image_urls(query.get("card", [""])[0]))
         if url.path == "/api/stream":
@@ -553,6 +576,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "unknown time period"}, 400)
             self.app.set_period(period)
             return self._json({"ok": True})
+        if url.path == "/api/install":
+            try:
+                self.app.set_install(parse_qs(url.query).get("path", [None])[0])
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            self._json({"ok": True})
+            self.wfile.flush()
+            return self.app.restart()
         if url.path == "/api/refresh":
             key = tuple(parse_qs(url.query).get("set", [""])[0].split("/"))
             try:
