@@ -70,11 +70,14 @@ def finds(texts):
     """What a card like Urza's Saga searches your library for: cards of some types at set mana values, or None.
     "cost": only cards whose mana cost is just that number, not {W}, {X} or none; "most" None: no limit."""
     for text in texts:
-        m = re.search(r"earch your library[^.]*? (?:an?|up to \w+) ((?:[a-z/]+,? )+)cards? with mana (value|cost) ([^,.]+)", text)
+        m = re.search(r"earch your library[^.]*? (?:an?|up to \w+) ([a-z]+(?:(?:,|,? or|,? and/or) [a-z]+)*) cards?"
+                      r" with mana (value|cost) ((?:[^,.]|, (?=\d|or ))+)", text)
         limit = m and re.fullmatch(r"(\d+)(?: or (less|greater|\d+))?", re.sub(r"\{o(\d+)\}", r"\1", m.group(3)))
         types = [w.capitalize() for w in re.findall("[a-z]+", m.group(1)) if w not in ("and", "or")] if limit else []
         if types and set(types) <= set(TYPE_NAMES.values()):
             first, other = limit.groups()
+            if other and other.isdigit() and int(other) != int(first) + 1:
+                continue  # not a range
             least = 0 if other == "less" else int(first)
             most = None if other == "greater" else int(other if other and other.isdigit() else first)
             span = "%d+" % least if most is None else "%d" % most if least == most else "%d–%d" % (least, most)

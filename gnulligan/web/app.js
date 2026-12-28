@@ -350,7 +350,10 @@ function noRatings(fetching) {
 }
 
 // What cards like Urza's Saga find among your picks, and which of your picks find this card, from their text.
-const affinityNames = (names) => names.map((name) => cardName({ name })).join(" · "); // names have commas
+const affinityNames = (names) => [...new Set(names)].map((name) => {
+  const n = names.filter((x) => x === name).length;
+  return cardName({ name }) + (n > 1 ? ` ×${n}` : "");
+}).join(" · "); // names have commas
 const affinityTags = ({ affinity: a }) => (!a ? "" : `${a.finds ? ` <span class="tag">finds ${esc(a.finds)}: ${a.have.length ? affinityNames(a.have) : "none picked yet"}</span>` : ""}${a.by.length ? ` <span class="tag">found by your ${affinityNames(a.by)}</span>` : ""}`);
 const affinityLines = ({ affinity: a }) => (!a ? "" : `${a.finds ? `<div class="tp-mates"><span class="muted">Finds ${esc(a.finds)}:</span> ${a.have.length ? affinityNames(a.have) : `<span class="faint">none picked yet</span>`}</div>` : ""}${a.by.length ? `<div class="tp-mates"><span class="muted">Found by your</span> ${affinityNames(a.by)}</div>` : ""}`);
 

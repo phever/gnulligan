@@ -52,6 +52,8 @@ class FindsTest(unittest.TestCase):
         # Any card, any mana value, or a kind of card we can't tell apart: better nothing than something wrong.
         for what in ("a card", "a basic land card", "an artifact card", "a creature card with mana value X or less",
                      "an Equipment card with mana value 3 or less", "a green creature card with mana value 1 or less",
+                     "an artifact creature card with mana value 3 or less", "a creature card with mana value 1, 2, or 3",
+                     "a creature card with mana value 0 or 2",
                      "an artifact card with mana value equal to 1 plus the sacrificed artifact's mana value"):
             self.assertIsNone(self.finds(what), what)
 
