@@ -56,6 +56,11 @@ nav a.active { background: var(--surface-3); color: var(--text); }
   white-space: nowrap;
 }
 .pill:empty { display: none; }
+.cog { text-decoration: none; color: var(--text-2); font-size: 20px; line-height: 1; padding: 3px 6px; border-radius: 8px; }
+.cog:hover, .cog.active { background: var(--surface-3); color: var(--text); }
+.install { display: flex; gap: 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.install:not(.off) { cursor: pointer; }
+.install.off { color: var(--text-3); }
 .pill b { color: var(--text); font-weight: 600; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); display: inline-block; }
 .dot.ok { background: var(--good); box-shadow: 0 0 8px var(--good); }

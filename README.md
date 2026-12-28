@@ -28,7 +28,8 @@ past games and drafts from Arena's saved session logs
 (`MTGA_Data/Logs/Logs/UTC_Log - <date>.log` in each Steam library's install) and
 from `Player-prev.log` and `Player.log`, then follows the live log. Games and picks are kept in `~/.local/share/gnulligan/gnulligan.db`
 (`--db` to change); `--log-dir` points at the log folder if it is not found in
-your Steam libraries.
+your Steam libraries. If Arena is installed in more than one library, choose which to follow
+under the cog in the top right corner; gnulligan restarts itself to switch.
 
 The first time you draft a set, or open an old draft of it, gnulligan downloads that set's
 [17Lands public data](https://www.17lands.com/public_datasets) (CC BY 4.0, 30 to 400 MB)

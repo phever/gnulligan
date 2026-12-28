@@ -41,12 +41,26 @@ def steam_libraries():
     return libraries
 
 
-def find_log_dir():
-    for library in steam_libraries():
+def find_log_dir(install=None):
+    """The first log folder in any library, or the one that belongs to an install."""
+    for library in [install] if install else steam_libraries():
         path = os.path.join(library, LOG_SUBDIR)
         if os.path.isdir(path):
             return path
     return None
+
+
+def installs():
+    """Every Steam library with an Arena folder. One without card data or a log folder can't
+    be used: Arena was removed from it, or was never started there."""
+    found = []
+    for library in steam_libraries():
+        if os.path.isdir(os.path.join(library, INSTALL_SUBDIR)):
+            installed, log_dir = bool(find_card_db(library)), find_log_dir(library)
+            log = os.path.join(log_dir or "", "Player.log")
+            found.append({"path": library, "installed": installed, "usable": installed and bool(log_dir),
+                          "last_played": os.path.getmtime(log) if installed and os.path.exists(log) else None})
+    return found
 
 
 def find_archived_logs():
@@ -58,10 +72,10 @@ def find_archived_logs():
     return sorted(found, key=os.path.getmtime)
 
 
-def find_raw(prefix):
-    """The newest MTGA_Data/Downloads/Raw/<prefix>_*.mtga in any library's install."""
+def find_raw(prefix, install=None):
+    """The newest MTGA_Data/Downloads/Raw/<prefix>_*.mtga in one install, or in any library's."""
     found = []
-    for library in steam_libraries():
+    for library in [install] if install else steam_libraries():
         pattern = os.path.join(
             library, INSTALL_SUBDIR, "MTGA_Data/Downloads/Raw", prefix + "_*.mtga"
         )
@@ -71,12 +85,12 @@ def find_raw(prefix):
     return max(found, key=os.path.getmtime)
 
 
-def find_card_db():
-    return find_raw("Raw_CardDatabase")
+def find_card_db(install=None):
+    return find_raw("Raw_CardDatabase", install)
 
 
-def find_client_text():
-    return find_raw("Raw_ClientLocalization")
+def find_client_text(install=None):
+    return find_raw("Raw_ClientLocalization", install)
 
 
 def data_dir():

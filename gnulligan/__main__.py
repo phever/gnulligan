@@ -6,7 +6,7 @@ import sys
 import threading
 import webbrowser
 
-from . import paths, server
+from . import paths, server, store
 
 
 def main():
@@ -18,16 +18,23 @@ def main():
     parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
     args = parser.parse_args()
 
-    log_dir = args.log_dir or paths.find_log_dir()
+    db_path = args.db or os.path.join(paths.data_dir(), "gnulligan.db")
+    saved = store.Store(db_path)
+    install = saved.get_meta("install")  # chosen on the Settings page, or None
+    saved.con.close()
+    if install and not any(i["path"] == install and i["usable"] for i in paths.installs()):
+        print("gnulligan: Arena isn't in", install, "now; using the install found", file=sys.stderr)
+        install = None
+
+    log_dir = args.log_dir or paths.find_log_dir(install)
     if not log_dir or not os.path.isdir(log_dir):
         sys.exit("Arena's log folder was not found in any Steam library; pass --log-dir.")
-    card_db = paths.find_card_db()
+    card_db = paths.find_card_db(install)
     if not card_db:
         sys.exit("Arena's card database (Raw_CardDatabase_*.mtga) was not found.")
-    db_path = args.db or os.path.join(paths.data_dir(), "gnulligan.db")
 
-    app = server.App(log_dir, db_path, card_db, paths.find_client_text(),
-                     archives=paths.find_archived_logs())
+    app = server.App(log_dir, db_path, card_db, paths.find_client_text(install),
+                     archives=paths.find_archived_logs(), install=install, log_dir_given=bool(args.log_dir))
     threading.Thread(target=app.run, daemon=True).start()
     url = "http://%s:%d/" % (args.host, args.port)
     print("gnulligan: reading", log_dir, flush=True)
